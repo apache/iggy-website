@@ -393,21 +393,22 @@ export default function FeaturesPage() {
             written in Rust. It supports the QUIC, TCP, WebSocket and HTTP
             transports and can process millions of messages per second.
           </p>
-          <nav
-            aria-label="Feature groups"
-            className="mt-8 flex flex-wrap gap-2"
-          >
-            {groups.map((group) => (
-              <a
-                key={group.id}
-                href={`#${group.id}`}
-                className="inline-flex items-center rounded-lg border border-fd-border px-3 py-1.5 text-sm font-medium text-fd-foreground transition-colors hover:bg-fd-accent"
-              >
-                {group.title}
-              </a>
-            ))}
-          </nav>
         </header>
+
+        <nav
+          aria-label="Feature groups"
+          className="sticky top-[4.494rem] z-30 -mt-4 mb-12 flex gap-2 overflow-x-auto border-b border-fd-border bg-fd-background py-3 md:flex-wrap md:overflow-visible"
+        >
+          {groups.map((group) => (
+            <a
+              key={group.id}
+              href={`#${group.id}`}
+              className="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg border border-fd-border px-3 py-1.5 text-sm font-medium text-fd-foreground transition-colors hover:bg-fd-accent"
+            >
+              {group.title}
+            </a>
+          ))}
+        </nav>
 
         <section
           aria-label="Benchmark results"
@@ -458,7 +459,7 @@ export default function FeaturesPage() {
           <section
             key={group.id}
             id={group.id}
-            className="mb-20 scroll-mt-24"
+            className="mb-20 scroll-mt-36"
             style={{ "--fi": group.accent } as CSSProperties}
           >
             <h2 className="text-3xl font-bold tracking-tight text-fd-foreground">
