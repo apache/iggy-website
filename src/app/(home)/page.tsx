@@ -265,28 +265,27 @@ export default function HomePage() {
             </div>
 
             <div className="grid gap-5 border-t border-white/[0.1] py-6 md:grid-cols-[auto_1fr_auto] md:items-center md:gap-7">
-              <span className="w-fit rounded-md border border-[#ff9103]/30 bg-[#ff9103]/10 px-2.5 py-1 font-mono text-xs font-semibold uppercase text-[#ffb454]">
-                In development
+              <span className="w-fit rounded-md border border-[#38bdf8]/30 bg-[#38bdf8]/10 px-2.5 py-1 font-mono text-xs font-semibold uppercase text-[#7dd3fc]">
+                Shipped
               </span>
               <div className="min-w-0">
                 <h3 className="text-lg font-semibold text-[#fffaeb]">
                   Kafka Gateway for compatible clients and easier migrations
                 </h3>
                 <p className="mt-1 text-sm leading-relaxed text-[#aeb5bd]">
-                  The upcoming Kafka wire-protocol proxy will bridge existing
-                  Kafka producers and consumers to Iggy, enabling gradual
-                  migration with minimal client-side changes. Core APIs,
-                  consumer groups, admin operations and authentication are
-                  tracked in a phased public roadmap.
+                  The gateway is a separate service that accepts Kafka
+                  producers, consumers and admin tools and stores their data in
+                  Iggy. Clients only change their bootstrap address. It supports
+                  consumer groups, TLS, SASL/PLAIN and idempotent producers. It
+                  is not a complete Kafka broker, and transactions are not
+                  supported.
                 </p>
               </div>
               <Link
-                href="https://github.com/apache/iggy/discussions/3253"
-                target="_blank"
-                rel="noopener noreferrer"
+                href="/docs/gateways/kafka"
                 className="text-sm font-semibold text-[#ff9f22] no-underline hover:underline"
               >
-                Track the epic ↗
+                Explore the gateway →
               </Link>
             </div>
           </div>
