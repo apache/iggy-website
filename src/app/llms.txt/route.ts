@@ -57,6 +57,21 @@ pages in one file are at ${absoluteFileUrl("/llms-full.txt")}, which is large.
 - The server and each SDK have their own version numbers. Check that the SDK version you install matches the server: ${absoluteUrl("/docs/sdk/introduction")}
 - Some connection string keys differ between transports, and an unknown key is an error. Check the key for each transport before reusing a connection string: ${absoluteUrl("/docs/sdk/connection-strings")}
 - By default a client retries a failed connection forever, and only logs the retries if tracing is set up. For scripts that should fail fast, set \`reconnection_retries=0\` in the connection string (\`reconnection_max_retries=0\` for QUIC).
+
+## Running, tuning and benchmarking the server
+
+Read ${absoluteFileUrl("/docs/server/linux-tuning.md")} and ${absoluteFileUrl("/docs/server/benchmarking.md")} before you advise on a host or a benchmark. Distinguish measurements from experiments. Check the guidance for the host's provider and follow the CPU placement link when available.
+
+- Build the server and \`iggy-bench\` from source for each host with \`RUSTFLAGS="-C target-cpu=native" cargo build --release --bin iggy-server --bin iggy-bench\`. Run the binaries in \`target/release/\` directly. Never measure a dev build.
+- For a server built with mimalloc, set \`MIMALLOC_ALLOW_THP=0\` in its process environment before startup. The server reads \`.env\` too late. Check for \`THP_enabled: 0\` in \`/proc/PID/status\` where available. Compaction for transparent huge pages can stall shard threads.
+- \`MIMALLOC_RESERVE_HUGE_OS_PAGES\` counts 1 GiB per unit, not the pages of \`vm.nr_hugepages\`.
+- If buffered writes arrive in bursts, test a byte threshold for background writeback with \`vm.dirty_background_bytes\`. Measure each setting separately.
+- Test \`noatime\` on a dedicated data mount. On storage that supports discard, run \`fstrim\` after large deletions and outside the measurement window. Never format a disk on the assumption that a VM restart erased it.
+- \`iggy-bench\` connects to a running server and does not start one. Keep the workload, both durability policies, the CPU allocation and the storage identical between the runs you compare.
+- Read a host before changing it, change one setting at a time, and ask the person who owns the machine before any change that needs root.
+- Report throughput and p50, p99 and p99.9 latency with the hardware, kernel, build flags, command and host settings. Omit credentials. Record the change in the host's \`compact_stall\` counter. Published results are at https://benchmarks.iggy.apache.org.
+- For Kafka clients, read ${absoluteFileUrl("/docs/gateways/kafka.md")}. Measure the Kafka gateway with the load tools of the Kafka distribution, because \`iggy-bench\` speaks the native protocols. Run a release build of \`iggy-gateway-kafka\`, since \`cargo run\` without \`--release\` is a debug build.
+- Check the gateway release before you name an \`IGGY_KAFKA_*\` variable. Gateway 0.2.0 does not start on a variable it does not know, and \`master\` turns the bridge and idempotent producers on by default.
 `;
 
 export function GET(): Response {
