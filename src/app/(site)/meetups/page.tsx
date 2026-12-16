@@ -27,6 +27,14 @@ export const metadata: Metadata = {
 
 const meetups = [
   {
+    date: "2026-11-11",
+    title: "Apache Iggy community meetup, 2026-11-11",
+    summary:
+      "Hubert Gruszecki on multi-leader clusters and Krishna Vishal on the Kafka gateway, followed by questions on 0.10.0 and what comes next.",
+    recording: "https://youtu.be/HrA3BF7YCz8",
+    notes: "https://github.com/apache/iggy/discussions/4649",
+  },
+  {
     date: "2026-10-07",
     title: "Apache Iggy community meetup, 2026-10-07",
     summary:
