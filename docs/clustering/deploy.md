@@ -1,0 +1,273 @@
+# Deploy a Cluster
+
+> Build the binaries and run a three-node Apache Iggy cluster
+
+Rendered page: https://iggy.apache.org/docs/clustering/deploy/
+
+Source: https://github.com/apache/iggy/blob/master/docs/clustering/deploy.mdx
+
+Docs version: the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors
+
+Build `iggy-server` and the `iggy` CLI, run a single development node, then bring up a three-node cluster on one machine. See [Configuration](https://iggy.apache.org/docs/clustering/configuration) for the full `[cluster]` reference.
+
+On Kubernetes, use the [Helm charts](https://iggy.apache.org/docs/server/helm#start-a-three-replica-cluster) to deploy a cluster, [add a replica](https://iggy.apache.org/docs/server/helm#scale-out) or [remove one](https://iggy.apache.org/docs/server/helm#scale-in).
+
+## Build from source
+
+Build the server and CLI from the repository root:
+
+```bash
+cargo build --release --bin iggy-server --bin iggy
+```
+
+The binaries are:
+
+```text
+target/release/iggy-server
+target/release/iggy
+```
+
+The server uses Linux `io_uring`. Use a recent Linux kernel and a sufficient locked-memory limit.
+
+## Run one development node
+
+The default `core/server/config.toml` has clustering disabled, so a plain run starts a single node:
+
+```bash
+cargo run --release --bin iggy-server -- --with-default-root-credentials
+```
+
+`--with-default-root-credentials` sets the root user to `iggy`/`iggy` unless `IGGY_ROOT_USERNAME` and `IGGY_ROOT_PASSWORD` are already exported. These values initialize the root user **only on its first creation**. Later starts recover the stored user. Supplied environment values are still validated at boot.
+
+When clustering is disabled, `--replica-id 0` is still accepted. Any other id is rejected because it would have to match a `cluster.nodes` entry.
+
+## Run a three-node cluster
+
+Every node loads the same configuration. Nodes are told apart *only* by `--replica-id`, which selects a static node's own entry in the `cluster.nodes` roster. A joining node uses its reserved slot outside the roster.
+
+Save this as `/tmp/iggy-vsr.toml`:
+
+```toml
+[cluster]
+enabled = true
+name = "iggy-vsr-dev"
+
+[cluster.auth]
+enabled = true
+shared_secret = ""
+
+[[cluster.nodes]]
+name = "iggy-node-1"
+ip = "127.0.0.1"
+replica_id = 0
+ports = { tcp = 8090, quic = 8080, http = 3000, websocket = 8093, tcp_replica = 9090 }
+
+[[cluster.nodes]]
+name = "iggy-node-2"
+ip = "127.0.0.1"
+replica_id = 1
+ports = { tcp = 8091, quic = 8081, http = 3001, websocket = 8094, tcp_replica = 9091 }
+
+[[cluster.nodes]]
+name = "iggy-node-3"
+ip = "127.0.0.1"
+replica_id = 2
+ports = { tcp = 8092, quic = 8082, http = 3002, websocket = 8095, tcp_replica = 9092 }
+```
+
+> `cluster.name` is a **permanent on-disk identity**. It is hashed into the cluster id stamped into every metadata and partition superblock on first boot. Changing the name later makes the server **refuse to start** against the existing data, so renaming a cluster means starting from an empty data directory.
+
+Export the settings shared by all three processes:
+
+```bash
+export IGGY_CONFIG_PATH=/tmp/iggy-vsr.toml
+export IGGY_ROOT_USERNAME=iggy
+export IGGY_ROOT_PASSWORD=iggy
+export IGGY_CLUSTER_AUTH_SHARED_SECRET="replace-with-at-least-32-random-bytes"
+export IGGY_SHARDING_CPU_ALLOCATION=2
+export IGGY_SHARDING_PIN_CORES=false
+```
+
+Root credentials are **mandatory on the first boot of each replica** when clustering is enabled. Restarts recover the stored root user. The shared secret must be **at least 32 bytes**. See [Security](https://iggy.apache.org/docs/clustering/security) for how it's used and rotated.
+
+The two sharding settings give each replica two unpinned shards. By default every replica starts one pinned shard per core, so three replicas on one machine compete for the same cores.
+
+Start each replica in a separate terminal. Use a different data path for every process, outside the `local_data` directory of the development node, because `--fresh` on that node deletes everything in it:
+
+```bash
+# Replica 0
+IGGY_PATH=local_data_cluster/node-0 ./target/release/iggy-server --replica-id 0
+
+# Replica 1
+IGGY_PATH=local_data_cluster/node-1 ./target/release/iggy-server --replica-id 1
+
+# Replica 2
+IGGY_PATH=local_data_cluster/node-2 ./target/release/iggy-server --replica-id 2
+```
+
+The exported settings must be present in all three terminals.
+
+In cluster mode:
+
+- `--replica-id` is required and must match exactly one `cluster.nodes` entry unless `cluster.join.enabled` is set for a reserved slot outside the roster
+- `replica_id` values must be unique and contiguous from `0`
+- `ports` is the single source of listener ports: every enabled transport needs an explicit per-node port, otherwise the server **refuses to start**
+- `tcp` and `tcp_replica` ports are **always required**, even when client TCP is disabled. `tcp_replica` carries replica-to-replica consensus traffic
+- Use `ip` for a literal address or `hostname` for a per-replica DNS name. Set `advertised_address` when clients cannot reach it (see [Configuration](https://iggy.apache.org/docs/clustering/configuration))
+- use a different root `path` for each process on the same host
+
+## Spanning multiple hosts
+
+Other replicas dial the roster `hostname` or `ip`. It's **not the bind interface** for the client transports: `tcp`, `quic`, `http`, and `websocket` bind whatever their own `address` settings say, and the roster supplies only the port. The defaults listen on loopback, so a cluster spread across hosts needs each transport's `address` set to `0.0.0.0` or the routable interface. For a literal roster IP, the server warns at startup if a client listener cannot serve that IP.
+
+## Containers
+
+Every roster field can be provided through typed environment variables instead of TOML, which suits container deployments:
+
+```text
+IGGY_CLUSTER_ENABLED=true
+IGGY_CLUSTER_NAME=my-cluster
+IGGY_CLUSTER_NODES_0_NAME=node-1
+IGGY_CLUSTER_NODES_0_IP=172.28.0.101
+IGGY_CLUSTER_NODES_0_REPLICA_ID=0
+IGGY_CLUSTER_NODES_0_PORTS_TCP=8090
+IGGY_CLUSTER_NODES_0_PORTS_QUIC=8080
+IGGY_CLUSTER_NODES_0_PORTS_HTTP=3000
+IGGY_CLUSTER_NODES_0_PORTS_WEBSOCKET=8093
+IGGY_CLUSTER_NODES_0_PORTS_TCP_REPLICA=9090
+IGGY_CLUSTER_NODES_1_NAME=node-2
+IGGY_CLUSTER_NODES_1_IP=172.28.0.102
+IGGY_CLUSTER_NODES_1_REPLICA_ID=1
+IGGY_CLUSTER_NODES_1_PORTS_TCP=8090
+IGGY_CLUSTER_NODES_1_PORTS_QUIC=8080
+IGGY_CLUSTER_NODES_1_PORTS_HTTP=3000
+IGGY_CLUSTER_NODES_1_PORTS_WEBSOCKET=8093
+IGGY_CLUSTER_NODES_1_PORTS_TCP_REPLICA=9090
+IGGY_TCP_ADDRESS=0.0.0.0:8090
+IGGY_QUIC_ADDRESS=0.0.0.0:8080
+IGGY_HTTP_ADDRESS=0.0.0.0:3000
+IGGY_WEBSOCKET_ADDRESS=0.0.0.0:8093
+IGGY_CLUSTER_AUTH_ENABLED=true
+IGGY_CLUSTER_AUTH_SHARED_SECRET=replace-with-at-least-32-random-bytes
+IGGY_ROOT_USERNAME=iggy
+IGGY_ROOT_PASSWORD=iggy
+```
+
+Give each container a unique service name in `cluster.nodes[*].hostname`, or assign a static IP and use `ip`. For Kubernetes, see the [Helm DNS example](https://github.com/apache/iggy/blob/master/helm/charts/iggy/examples/cluster-dns.yaml). Release `server-0.10.0` ships a working reference in [`bdd/docker-compose.cluster.yml`](https://github.com/apache/iggy/blob/server-0.10.0/bdd/docker-compose.cluster.yml), the real two-node cluster that the BDD suites of that release used.
+
+### Clients outside the Docker network
+
+TCP, QUIC and WebSocket clients read the roster from cluster metadata and dial each node at the address it advertises. A client with no route to the container IPs, such as one on a Docker Desktop host or on another machine, reaches the nodes only through published ports. With more than one node, login and metadata reads still work for it, but sends, polls and some writes fail with `Request transiently not accepted; retry, on any replica` (`TransientNotAccepted`, code 58).
+
+For such clients:
+
+- set `advertised_address` (`IGGY_CLUSTER_NODES_<N>_ADVERTISED_ADDRESS`) on every node to the address the client dials, for example `127.0.0.1` for ports published to the host
+- give each node its own port for every transport, because nodes behind one advertised address cannot share a port
+- publish every client port under the same number, for example `-p 8090:8090` for the first node and `-p 8091:8091` for the second, with `/udp` for QUIC
+
+`advertised_address` is a catch-all, so clients on the Docker network receive it too and dial their own loopback. If clients also run there, add an `advertised_addresses` selector whose `client_cidr` covers them and whose `address` is the node's `ip`. Keep the Docker gateway outside that range, because clients that come through a published port arrive from the gateway address.
+
+[`docker-compose.cluster.yml`](https://github.com/apache/iggy/blob/server-0.10.0/docker-compose.cluster.yml) in the repository root is a three-node cluster set up this way. Set `IGGY_VERSION` to your server version, because the file at that tag defaults to the `0.9.0` image. See `advertised_address` in [Configuration](https://iggy.apache.org/docs/clustering/configuration) for the details.
+
+## Check cluster metadata
+
+Ask any node for the cluster state with the CLI:
+
+```bash
+./target/release/iggy \
+  --tcp-server-address 127.0.0.1:8090 \
+  -u iggy \
+  -p iggy \
+  cluster metadata
+```
+
+The response lists the cluster name, nodes, client endpoints, and current roles. `cluster m` is a shorthand for `cluster metadata`. Its status column comes from configuration, not from observation: every configured node reads `healthy`.
+
+## Check cluster members
+
+A user with the `manage_servers` permission reads what the metadata primary observes of each node:
+
+```bash
+./target/debug/iggy \
+  --tcp-server-address 127.0.0.1:8090 \
+  -u iggy \
+  -p iggy \
+  cluster members
+```
+
+Each node shows the membership it is meant to have, the membership the metadata group committed, and its reachability with the age of its last answer, kept apart. The header names the node that observed, its role and the metadata view. Only the metadata primary holds fresh evidence: ask it, or a backup reports every other node as unknown. Missing or stale evidence reads as unknown. `cluster operation` shows the operation in progress and the first thing it waits for.
+
+## Scale a running cluster
+
+To add capacity, admit a node and redistribute partition copies. To remove capacity, evacuate a node. These operations keep the cluster identity and the replication factor of each partition. Leave the initial `cluster.nodes` list unchanged. See [Joining a running cluster](https://iggy.apache.org/docs/clustering/configuration#joining-a-running-cluster) for the join settings and [Scale out](https://iggy.apache.org/docs/server/helm#scale-out) for Helm.
+
+Use a root account or an account with `manage_servers`. Run `iggy cluster members` against the metadata primary and record the membership revision and node IDs. For each bound disk, record the nonzero `storage_incarnation` from [`GET /cluster/members`](https://iggy.apache.org/docs/sdk/cluster-membership#read-members-and-operations). Finish any release activation or conflicting placement change first. Make sure that clients can reach the new node at its admission address and use [routing after a move](https://iggy.apache.org/docs/sdk/cluster-placement#routing-after-a-move).
+
+### Add a node
+
+For example, to grow a three-node cluster, reserve slot 3 for the new node. Use the same server build and replica authentication as the current voters.
+
+1. Run [`iggy cluster admit`](https://iggy.apache.org/docs/cli/commands#cluster) with the replica address, slot and client ports. Keep the request ID, expiry, operation ID and join secret.
+2. Start the node on an empty disk with `--replica-id 3`. Give it the admission operation ID, its replica endpoint, the current seeds and the secret.
+3. Wait for the admission to reach `bound`. Make sure that node 3 saved `join.record` and appears as a learner with the expected disk.
+4. Run `iggy cluster redistribute 3`. This promotes the learner to a metadata voter before it moves partition copies.
+5. Follow the returned operation ID with `iggy cluster operation --operation-id <id>`. Wait for completion. Read the members again and test client access to the moved partitions.
+
+The request ID identifies a change if the reply is lost. The operation ID tracks its progress. A voter change can temporarily take priority in the default operation view. Keep following the original ID. If you lose a reply, follow the [retry procedure](https://iggy.apache.org/docs/sdk/cluster-membership#retry-a-membership-change).
+
+### Remove or replace a node
+
+Keep the departing node online. Make sure that the remaining nodes can hold every copy and preserve the rack spread. For example, a partition with three replicas needs three eligible nodes after the removal.
+
+| Goal | Command for this example | When to release the disk |
+| --- | --- | --- |
+| Remove node 3 | `iggy cluster evacuate 3` | After the operation completes with a removal receipt for node 3 and its disk |
+| Replace node 2 with an unused, bound node 3 | `iggy cluster replace 2 3` | After the operation completes with a removal receipt for node 2 and its disk |
+| Restart node 3 temporarily | `iggy cluster maintain 3` | Keep its disk. Wait for a fresh safe stop assessment before stopping the process. |
+
+Evacuation and replacement move copies before removing the old metadata vote. Removing a vote alone leaves the node in the cluster. If an operation stalls, read its [placement status](https://iggy.apache.org/docs/sdk/cluster-placement#read-the-status). Cancelling stops new moves. Moves already in progress finish and completed moves stay in effect.
+
+Before releasing a disk, match the [removal receipt](https://iggy.apache.org/docs/sdk/cluster-placement#stop-a-node) to its node ID and storage incarnation. A maintenance assessment can expire even if the membership revision stays the same. After maintenance, wait for the same disk to rejoin and close the window with `iggy cluster cancel <id>`.
+
+## Reset a replica
+
+`iggy-server --fresh` deletes **everything inside** the configured data directory on that replica, including its [storage identity](https://iggy.apache.org/docs/server/storage-engine#storage-identity-and-revision), metadata and partition copies. The directory itself stays in place. If `IGGY_PATH` points at a mount point, every file on that mount is in scope. Use a directory dedicated to Iggy. Wiping a quorum **destroys committed data**. Keep the flag out of restart commands.
+
+If `IGGY_PATH` is a symlink, the server empties its target. It removes symlinks inside the directory without following them. It refuses to clear the filesystem root. Before deleting files, the server checks that it can list every directory in the tree. A failure during deletion can still leave a partially cleared directory.
+
+Loss of the entire metadata directory is outside the automatic recovery guarantee. A static voter can recover data while metadata still names its old disk. Before considering a reset, check that the other voters hold quorum and that every partition on the disk has another recoverable copy. A partition with `replication_factor = 1` can lose its only copy even when the metadata group has quorum.
+
+Restore an admitted node from a consistent backup of its own disk. A reset erases its admission record and storage identity. See [Metadata recovery](https://iggy.apache.org/docs/server/storage-engine#metadata-plane) for the recovery checks.
+
+Start every configured metadata voter for the first bootstrap. The first election retains node 0 as the metadata primary. Once the group establishes its history, live voters can fail over with a quorum. After a full cluster shutdown, bring every voter back for recovery.
+
+For rolling restart checks, quorum requirements and recovery of a refused copy, follow [Release compatibility](https://iggy.apache.org/docs/server/upgrading#release-compatibility).
+
+## Retire a lost voter
+
+A restarted voter rejoins only after every other voter of its groups answered it. If one voter is lost for good while another restarts, the restarted one waits for the lost one and logs `Node 1 waits for nodes [2]`. Restart the waiting voter with the ID of the lost one:
+
+```bash
+./target/debug/iggy-server --replica-id 1 --lost-voter 2
+```
+
+Every other live voter retires node 2 only while its own replica link to node 2 is down and the voters left still form a view-change quorum. It records the retirement in `retired.nodes` in its data directory before it answers, and logs `retires node 2 as lost`. Once every live voter retired it, the waiting voter adopts the retirement and logs `binds view ... without nodes [2]`.
+
+Retiring a voter gives up any operation that only it and writes the restarted node lost held, so use it only for a voter whose disk will not return. Keep a retired node offline and preserve any returning disk separately. Retirement does not bind a new disk to the old slot. An empty directory gives the node a new identity, which can still conflict with the [recorded binding](https://iggy.apache.org/docs/server/storage-engine#storage-identity-and-revision). Do not keep `--lost-voter` in a restart service command.
+
+## Metadata voters after a transition
+
+The static roster decides the voters of the metadata group only until its first transition. A transition promotes bound learners to voters or removes a voter, and each node it touches writes `metadata.bootstrap` to its data directory before the old voters close. The file holds the old and new voters with their disks, the first primary of the new voters, how far the transition got, and the replica address of each new voter.
+
+Before the first transition, each participating disk saves the original node addresses and listener settings in `metadata.formation`. On restart the server verifies this file against the cluster, node and disk identity before validating the discovery roster. Existing epoch-zero partitions keep their original replica set. The committed transition determines who votes even if the configured roster is stale, reordered or empty.
+
+Keep both files with the data directory when backing up or moving a disk. A node with a dynamic superblock and missing transition authority waits for repair. A disk that the committed transition removed refuses to serve.
+
+## Run the cluster test suites
+
+The conformance suite runs the cluster tests. `scripts/run-conformance-tests.sh` starts a single node, a node that cannot reach quorum and a two-node cluster on fixed local ports. Then it runs the corpus in `conformance/tests` against the agent of one SDK:
+
+```bash
+cargo build --bin iggy-server --bin iggy --bin iggy-conformance
+./scripts/run-conformance-tests.sh rust
+```

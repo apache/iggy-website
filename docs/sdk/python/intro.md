@@ -1,0 +1,190 @@
+# Python SDK
+
+> The Python SDK, a PyO3 wrapper around the Rust SDK, and how to install it.
+
+Rendered page: https://iggy.apache.org/docs/sdk/python/intro/
+
+Source: https://github.com/apache/iggy/blob/master/docs/sdk/python/intro.mdx
+
+Docs version: the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors
+
+The Iggy Python SDK is a client library that allows you to interact with the Iggy API from your Python application. It is built as a PyO3 wrapper around the Rust SDK, which means it supports TCP, QUIC, HTTP, and WebSocket transports via connection strings. The package is available on [PyPI](https://pypi.org/project/apache-iggy/) and the source code can be found on [GitHub](https://github.com/apache/iggy/tree/server-0.10.0/foreign/python).
+
+The wheel bundles the Rust SDK, whose binary transports speak the current Iggy wire protocol without falling back to older formats. Use an SDK release compatible with your server. For unreleased changes, build the SDK and server from the same source checkout. The published wheel can lag source API changes.
+
+## Installation
+
+Python 3.11 or newer is required. Install the published package in a virtual environment:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install apache-iggy==0.10.0
+```
+
+For the source version described here, install from the repository root with Rust and Cargo available:
+
+```bash
+pip install ./foreign/python
+```
+
+## Quick start
+
+The samples below target Iggy 0.10.0 on `127.0.0.1:8090`:
+
+```bash
+# Server 0.10.0
+docker run --rm \
+  --cap-add=SYS_NICE --security-opt seccomp=unconfined --ulimit memlock=-1:-1 \
+  -p 8090:8090 \
+  -e IGGY_TCP_ADDRESS=0.0.0.0:8090 \
+  -e IGGY_NODE_ADVERTISED_ADDRESS=localhost \
+  -e IGGY_ROOT_USERNAME=iggy -e IGGY_ROOT_PASSWORD=iggy \
+  apache/iggy:0.10.0
+
+# Or from the same repository root as the SDK
+cargo run --bin iggy-server -- --fresh --with-default-root-credentials
+```
+
+The environment variables make the server reachable through the published port (it binds to `127.0.0.1` inside the container by default) and bootstrap the `iggy`/`iggy` root credentials for new data. Stored credentials are not replaced. Environment credentials override the default-credentials flag, so unset them or set them to match the sample. `--fresh` deletes local replica state. Use disposable development data. A fresh server requires explicit credentials or the development flag.
+
+### Producer
+
+```python
+import asyncio
+
+from apache_iggy import IggyClient, TopicOptions
+from apache_iggy import SendMessage as Message
+
+STREAM_NAME = "sample-stream"
+TOPIC_NAME = "sample-topic"
+PARTITION_ID = 0
+
+
+async def main():
+    client = IggyClient.from_connection_string(
+        "iggy+tcp://iggy:iggy@127.0.0.1:8090"
+    )
+    await client.connect()
+
+    # Re-running this example is fine: only create what is missing.
+    if await client.get_stream(STREAM_NAME) is None:
+        await client.create_stream(name=STREAM_NAME)
+
+    if await client.get_topic(STREAM_NAME, TOPIC_NAME) is None:
+        await client.create_topic(
+            stream=STREAM_NAME,
+            name=TOPIC_NAME,
+            options=TopicOptions(partitions_count=1),
+        )
+
+    messages = [Message(f"message-{i}") for i in range(10)]
+
+    await client.send_messages(
+        stream=STREAM_NAME,
+        topic=TOPIC_NAME,
+        partitioning=PARTITION_ID,
+        messages=messages,
+    )
+    print(f"Sent {len(messages)} message(s)")
+    await client.shutdown()
+
+
+asyncio.run(main())
+```
+
+### Consumer
+
+```python
+import asyncio
+
+from apache_iggy import CommitPolicy, Consumer, IggyClient, PollingStrategy, PollOptions
+
+STREAM_NAME = "sample-stream"
+TOPIC_NAME = "sample-topic"
+PARTITION_ID = 0
+
+
+async def main():
+    client = IggyClient.from_connection_string(
+        "iggy+tcp://iggy:iggy@127.0.0.1:8090"
+    )
+    await client.connect()
+
+    # Next() resumes this named consumer after its stored offset. Auto-commit
+    # can store the offset before application processing finishes.
+    polled_messages = await client.poll_messages(
+        stream=STREAM_NAME,
+        topic=TOPIC_NAME,
+        consumer=Consumer.Single("sample-consumer"),
+        partition_id=PARTITION_ID,
+        polling_strategy=PollingStrategy.Next(),
+        options=PollOptions(count=10, commit=CommitPolicy.OnRead()),
+    )
+
+    for message in polled_messages.messages:
+        payload = message.payload().decode("utf-8")
+        print(f"Offset: {message.offset()}, Payload: {payload}")
+    await client.shutdown()
+
+
+asyncio.run(main())
+```
+
+## Beyond the basics
+
+- **Connection info** is available in the source build. Use `info = await client.get_connection_info()` to read `info.protocol` and `info.server_address`. On TCP, QUIC or WebSocket, the address can change from the bootstrap endpoint to the metadata leader. HTTP reports the API URL.
+- **Connected clients** are available in the source build. `await client.get_me()` returns this connection's `ClientInfoDetails`: its `client_id`, `user_id`, `address`, `transport` and joined `consumer_groups`. `get_clients()` lists the clients connected to the server node that answers, and `get_client(client_id)` returns one of them or `None`. Both need the `read_servers` or `manage_servers` permission. `get_me` needs only a login, on TCP, QUIC or WebSocket.
+- **TLS**: use `TcpConfig` with `tls_enabled` and `tls_ca_file`, or the TLS options in a [connection string](https://iggy.apache.org/docs/sdk/connection-strings). The certificate must match `tls_domain`, which defaults to the dialed host. The [getting-started example](https://github.com/apache/iggy/tree/server-0.10.0/examples/python/getting-started) shows the full setup.
+- **Consumer groups**: `await client.consumer_group(...)` returns an `IggyConsumer` that creates and joins the group by default and commits offsets according to the `commit` policy in `poll_options`, which defaults to manual commits. Groups require a binary transport. HTTP supports ordinary consumers only.
+- **Geo topics**: `await client.geo_consumer_group(...)` is available in the source build. It returns an `IggyGeoConsumer`, see [Geo topics and their shadow topics](#geo-topics-and-their-shadow-topics).
+- **User headers**: `SendMessage(data, user_headers=...)` accepts a plain `dict` with `str`, `bytes`, `bool`, `int`, or `float` values. `HeaderKey`/`HeaderValue` give explicit control over the wire type. See the [message-headers examples](https://github.com/apache/iggy/tree/server-0.10.0/examples/python/message-headers).
+- **Topic options**: `create_topic(..., options=TopicOptions(...))` accepts typed options. `TopicOptions.raw` accepts extra keys as `dict[str, str]`, validated by the server. `client.describe_options("topic")` lists the keys a server accepts.
+- **Create results**: `create_stream`, `create_topic`, `create_consumer_group` and `create_user` resolve to `StreamDetails`, `TopicDetails`, `ConsumerGroupDetails` and `UserInfoDetails` for the created resource. The created id and name are ready to use. The `create_topic` reply reports one empty segment per partition. The offset, size and message count are zero.
+- **Administration**: user and permission management. Personal access tokens can be used for login via `AutoLogin.personal_access_token(...)` in the connection config. Listing and deleting tokens is available in the source build: `client.get_personal_access_tokens()` lists the tokens of the signed-in user and `client.delete_personal_access_token(name)` deletes one. Creating a token is not exposed yet.
+
+## Geo topics and their shadow topics
+
+> Unreleased: `apache-iggy` 0.10.0 has no geo consumer. Build the SDK from source until a later release ships it.
+
+A geo topic exists in each datacenter under the same stream and topic name. The messages written in another datacenter are in a read-only shadow topic of the same name, such as `payments` in the stream `__shadow_dc-b_orders`. `geo_consumer_group(...)` reads the topic in this cluster and each of its shadow topics as one consumer:
+
+```python
+from datetime import timedelta
+
+from apache_iggy import GeoReadError, GeoSources, PollOptions
+
+async with await client.geo_consumer_group(
+    "billing",
+    "orders",
+    "payments",
+    sources=GeoSources.Both,
+    poll_options=PollOptions(max_wait=timedelta(seconds=1)),
+) as consumer:
+    messages = consumer.iter_messages()
+    while True:
+        try:
+            received = await anext(messages)
+        except StopAsyncIteration:
+            break
+        except GeoReadError as error:
+            # The consumer reads on after an error of one topic.
+            print(f"read error: {error}")
+            continue
+        origin = received.origin.name or "this datacenter"
+        print(f"from {origin}: {received.message.payload()!r}")
+        await consumer.commit(received.checkpoint())
+```
+
+| Argument | Default | Behavior |
+| --- | --- | --- |
+| `sources` | `GeoSources.Both` | Read the topic in this cluster, its shadow topics, or both |
+| `discovery_interval` | Five seconds | How often the consumer looks for shadow topics that appeared or went away |
+
+The other arguments are those of `consumer_group(...)` and apply to the consumer of each topic. Each topic is an ordinary group of the same name, with its own offsets and its own partition assignment. The consumer always creates a missing group on a shadow topic. `create_consumer_group_if_not_exists` decides about the one on the topic in this cluster. `commit(checkpoint)` stores the checkpoint in the topic that yielded it. Order holds within one origin and partition only, and shadow messages arrive seconds after local ones.
+
+A `GeoReadError` of one topic names its origin and its stream. Both are `None` when the search for shadow topics fails. Pass its origin to `seek(origin, partition_id, start)` to move a stopped partition. When it reads the topic in this cluster, the call refuses a topic that is not a geo topic and a shadow stream. It always refuses an HTTP client. See [Geo topics](https://github.com/apache/iggy/blob/master/core/server/docs/GEO_TOPICS.md#consumers) for how positions move between datacenters.
+
+## Examples
+
+Working examples are available in the [examples/python](https://github.com/apache/iggy/tree/server-0.10.0/examples/python) directory. See [Examples](https://iggy.apache.org/docs/sdk/python/examples) for the list and how to run them.

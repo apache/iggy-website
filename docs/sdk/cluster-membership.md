@@ -1,0 +1,221 @@
+# Cluster Membership
+
+> Read the cluster's nodes and operations, admit a node as a learner, change the metadata voters and retry a membership change safely.
+
+Rendered page: https://iggy.apache.org/docs/sdk/cluster-membership/
+
+Source: https://github.com/apache/iggy/blob/master/docs/sdk/cluster-membership.mdx
+
+Docs version: the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors
+
+Sign in as root or as a user with the global `manage_servers` permission to read or change cluster membership. The server checks the current user's permissions on each call, including retries. The [SDK methods](#sdk-methods) below use the same request IDs, revisions and operation IDs.
+
+## Read members and operations
+
+`get_cluster_members_page` returns one page of nodes in node ID order. Each entry gives the intended membership (`intent`), the role the metadata group committed (`committed_role`) and the answering node's view of the member (`observation`). A nonzero `storage_incarnation` identifies the disk bound to a static or admitted slot.
+
+The page header names the observer, its metadata role, the view, the configuration epoch and when it answered. An admitted learner reports its role as `learner`. The primary can report fresh peer observations. A backup or learner reports only its own reachability. Missing or stale peer evidence reads as unknown.
+
+Once metadata voter membership changes, code 12 lists the committed voters. A promoted node advertises the host and client ports of its admission. The `ip` field accepts a literal IP or DNS hostname, and the node's `advertised_address` and `advertised_addresses` settings do not apply to it. It must be reachable by clients, including clients following HTTP redirects.
+
+`get_cluster_operation` returns one operation with one page of the group progress the observer holds. Select the operation in progress, an operation by id, or the operation a request started. The reply names the first thing the operation waits for and never contains a grant, verifier or secret. A pending admission waits only for its joining node.
+
+Both reads default to ascending ID order and 100 items per page. Choose a limit from 1 to 1,000. Members also support descending order. Group progress always uses ascending namespace order. Pass the page's `next` value as the next query's cursor, keeping the other options unchanged. Stop when `next` is absent, even if an earlier page was short. In Rust, [`PageQuery::next`](https://iggy.apache.org/docs/sdk/introduction) checks for a repeated cursor. In Python, pass the result's `next` attribute as `cursor`.
+
+The members header's `active_operation` and the active selector use the same priority at a given revision. They select an active migration first. Next come release activation, admission, a metadata voter change, the oldest active placement and the oldest active move. To follow one operation across pages, select it by ID. If the revision changes while you read pages, refresh the membership view before deciding whether to make a change.
+
+## Admit a node
+
+A node absent from the static roster joins as a nonvoting learner. In Rust, read the current revision and derive the grant verifier before submitting the admission.
+
+```rust
+let members = client.get_cluster_members_page(&PageQuery::default()).await?;
+let secret = JoinGrantSecret::generate()?;
+let admission = AdmitClusterNode {
+    request_id: ClusterRequestId::generate()?,
+    expected_revision: members.revision,
+    requested_slot: None,
+    endpoint: ClusterNodeEndpoint {
+        name: "joiner".to_owned(),
+        ip: "joiner.example.org".to_owned(),
+        tcp: 8090,
+        quic: 0,
+        http: 0,
+        websocket: 0,
+        replica: 8091,
+    },
+    rack: None,
+    grant_verifier: secret.verifier(members.cluster_id),
+    expires_at: IggyTimestamp::from(IggyTimestamp::now().as_micros() + 3_600_000_000),
+};
+let committed = client.admit_cluster_node(&admission).await?;
+// The joining node needs three values, once:
+// `cluster.join.operation_id` = `committed.operation_id`,
+// `--replica-id` = `committed.node_id`,
+// `cluster.join.secret` = `secret.expose_hex()`.
+```
+
+Keep the original 32-byte secret and request together until the join is resolved. Send only the verifier to the admission API. Give the joining node the secret as 64 hex digits and keep both values out of logs. The joining node presents the secret to an authenticated seed. Enable cluster TLS to encrypt it in transit. The cluster stores only its verifier. See [Joining a running cluster](https://iggy.apache.org/docs/clustering/configuration#joining-a-running-cluster) for the joiner's configuration.
+
+The cluster refuses an admission on a server without clustering, when it does not authenticate its replica links, while another admission is pending, or when a roster node, a pending admission or a bound node holds the slot or the replica endpoint. It refuses with `ClusterInvalidAdmissionExpiry` an `expires_at` that has passed or that lies more than 7 days after the cluster commits the request. `cancel_cluster_operation` cancels a pending admission and revokes its grant.
+
+A completed evacuation or replacement releases the named disk and revokes its admission grant. A new disk can bind the released slot with a fresh grant. A slot whose object namespace is still delegated to another node remains reserved, together with that node, until that duty ends. The duty ends when a sweep by that node lists the namespace from its first key and finds no object left. A namespace that still holds objects a topic keeps stays delegated until retention removes them.
+
+The cluster keeps up to 1024 admission operations. When an admission finds no room, the cluster drops the oldest operation that is not bound and whose grant expired, together with its request identities. With none to drop the admission fails with `ClusterHistoryFull`. Every grant expires within 7 days, so a full history has room again once its oldest grant expires.
+
+## Change the metadata voters
+
+A bound learner follows the metadata group without voting in it. Promote learners in the order they should join the voter set.
+
+| Operation | Rust and Python method | HTTP route | What it does |
+| --- | --- | --- | --- |
+| Promotion | `promote_metadata_voters` | `POST /cluster/metadata/voters` | Appends bound learners to the current voter set. |
+| Removal | `remove_metadata_voter` | `POST /cluster/metadata/voters/remove` | Takes one voter out of the group. The node stays a member of the cluster. |
+
+Both name `primary_node`, the voter that leads the new configuration first, and both carry a request identity and an expected revision like every membership change. One change of the metadata voters runs at a time, and a second one fails with `ClusterOperationActive`.
+
+A promoted node that is not a bound learner fails with `ClusterNotBoundLearner`, one that already votes with `ClusterNodeConflict`, and one whose disk is not recorded with `ClusterNodeStorageUnknown`. Removing a node that does not vote fails with `ClusterNotMetadataVoter`, and removing the last voter with `ClusterMetadataGroupTooSmall`. A `primary_node` outside the new voters fails with `ClusterMetadataPrimaryNotInTarget`.
+
+The first change also fails with `ClusterNodeStorageUnknown` until every static roster node has started this release and recorded its disk, because those disks fix the roster size the cluster formed with.
+
+If a static voter loses its disk, stop replacement writers and preserve all copies. A new disk can recover data and appear ready while metadata still binds the slot to the original disk. Recover the verified original or restore a consistent backup. See [Storage identity and revision](https://iggy.apache.org/docs/server/storage-engine#storage-identity-and-revision).
+
+`get_cluster_operation` reports each change with kind `metadata_membership`. A client on binary protocol 0.12.3 reads only admissions and gets `ReplyNeedsNewerProtocol` (99) for a metadata voter change.
+
+The operation's `metadata` field holds the phase (`staging`, `cut_committed` or `confirmed`), the voters before and after, the target primary and the promoted nodes that staged. The operation is `in_progress` until the metadata group confirms the target configuration and `completed` after. A node's `committed_role` shows the result.
+
+To scale out, admit the node and wait for it to bind its disk. Promote it explicitly or let [redistribution](https://iggy.apache.org/docs/sdk/cluster-placement) promote it before moving partitions. To scale in, evacuate the node. Evacuation moves its copies and removes its metadata vote last. Wait for the removal receipt before releasing the disk.
+
+## Activate a release level
+
+Call the Rust method `activate_release(&ActivateRelease { request_id, expected_revision, source_level: 1, target_level: 2 })` or send `POST /cluster/activations` with those four fields. In JSON, encode the request ID as a 32-digit hexadecimal string. Read the expected revision from cluster members. Keep the request and retry it unchanged if the reply is lost. Read the returned operation ID with `get_cluster_operation`. Binary clients need protocol 0.12.5 to read activation status.
+
+If stored data needs a store root and no node claims it, activation returns `ClusterStoreAuthorityUnknown` (15056). While the intent is pending, call `cancel_cluster_operation` with its operation ID, a new request ID and the expected revision, or send `POST /cluster/operations/{operation_id}/cancel`. Retry a lost cancellation reply with the same request ID and expected revision. After dispatch is authorized, cancellation returns `ClusterActivationCancellationClosed` (15055).
+
+The operation waits for authenticated readiness from the frozen participants. Error 15053 (`ClusterActivationRequiresAuth`) means the cluster needs authenticated replica links.
+
+While activation is pending or in progress, membership changes and catalog changes such as creating topics or changing partition assignments fail with `ClusterOperationActive` (15002). Applications that create topics on demand can retry after the operation finishes or is cancelled. Partition truncation can continue. Finish open placement, voter, and lifecycle changes before activation.
+
+If a disk goes offline after dispatch, bring that same disk back so it can report its durable checkpoint. Voter removal requires a node to shed its partition copies and store duties first. A replacement disk cannot acknowledge the original disk's barrier. For permanent loss, see the [revision 13 to 14 recovery procedure](https://iggy.apache.org/docs/server/upgrading#upgrade-from-replica-wire-revision-13-to-14).
+
+Operation status reports the number of groups with durable receipts from every participant, the total groups, the blocking disk when known, and history capacity. Each group in an activation page has an `activation` field. Its `barrier_op` is zero until the barrier is recorded, and `crossed` becomes true once every frozen participant has reported its checkpoint.
+
+Each partition reserves one entry plus two per participant. With three metadata voters, three replicas per partition, and no learners, store duties or prior history, the 32,768-entry budget fits at most 4,679 partitions. The operation and metadata group use nine entries, and each partition needs seven. Extra metadata participants and store duties reduce the available budget.
+
+An inventory too large to fit returns `ClusterHistoryFull` before activation starts. Cancellation releases the partition inventory and preserves the request identities until a later activation needs the space. An evicted request retried with its original revision fails with `ClusterRevisionChanged`.
+
+## Operation kind compatibility
+
+Rust implementations of `ClusterClient` must add `begin_migration`, `seal_migration`, `decide_migration`, `begin_import`, `prepare_import`, `open_import` and `attest_migration`. Add the `migration` field to `ClusterOperation` literals. Set it to `None` for operations outside migration.
+
+Rust signers must set `target_cluster` in `MigrationOpening` to the destination cluster UID. Read both UIDs with `get_cluster_identity`. They must be distinct and nonzero. A new cluster can reuse a name or endpoint.
+
+Client protocol 0.12.6 adds migration export and import operations. The Go, Node.js, C# and Java binary clients negotiate at most 0.12.5. If a binary read selects a migration operation, the server returns `ReplyNeedsNewerProtocol` (99) to those clients.
+
+Over HTTP, Java reports a migration kind as `UNKNOWN` and C# reports it as `Unknown`. Python and C++ expose `Unknown`, PHP returns the string `"unknown"` and Swift exposes `.unknown`. Update exhaustive switches and matches before upgrading those SDKs.
+
+Rust recognizes both migration kinds. It maps an unrecognized HTTP kind to `ClusterOperationKind::Unknown` and an unrecognized migration blocker reason to `ClusterMigrationBlockerReason::Unknown`. Binary decoding rejects unknown kinds and reasons.
+
+The Rust binary client returns `FeatureUnavailable` before sending migration requests below protocol 0.12.6 or release activation requests below 0.12.5. HTTP has no protocol negotiation. An older server can return HTTP 404 for an unsupported route. In attestation JSON, `storage_incarnation` identifies the responding disk.
+
+## Export a cluster
+
+A migration export transfers authority over the source cluster's data to the destination. It requires release level 2, three metadata voters and authenticated replica links. Each topic needs three replicas and persisted message and offset durability. Enable `partition.validate_checksum` on every source voter before capture. The supervisor checks the launch settings and the running configuration before it starts a transfer.
+
+Finish scaling before capture. Keep the original voter slots, disk identities, configuration epoch and voter keys for the decision. The source refuses capture if a user has stored options that the transfer cannot preserve.
+
+A topic with a different replica count fails with `InvalidReplicationFactor`. Before freezing the catalog, the source rejects encrypted streams, tiered storage, geo topics, shadow topics and long-term logs. It also rejects a topic with more than 1,000 partitions or 4,096 consumer groups, or a stream with more than 65,536 vacant IDs below its ID. These cases return `ClusterMigrationUnsupportedProfile` (15061). A generation at or below a finished attempt fails with `ClusterOperationFinished`.
+
+Call the Rust methods `begin_migration`, `seal_migration` and `decide_migration`, or send `POST /cluster/migrations`, `POST /cluster/migrations/seal` and `POST /cluster/migrations/decisions`. Each request carries a request ID and the expected revision and follows the retry rules below. Only the Rust SDK and HTTP have these methods. Binary clients need protocol 0.12.6 to read migration status.
+
+A partition with retained idempotent producer history cannot migrate. The receiving server checks only its own copies before admitting a new export or seal and returns `ClusterMigrationProducerState` (15059) when it finds such history. An in-flight producer batch may still commit. If a partition retains producer state when it seals, its replicas withhold their receipts. Abort the export to resume service. Waiting for the partition to become idle does not discard its deduplication history.
+
+From `begin_migration`, every catalog, user and token change returns `ClusterOperationActive`. This includes password and permission changes, updates to streams and topics, segment deletion and partition truncation. Idempotent sends return `ClusterMigrationProducerState` (15059) during capture. Other sends and offset commits continue.
+
+A partition stored on other nodes may still hold producer history. A `ProducerState` blocker during sealing identifies the copy. Abort the export and address the retained history before trying again.
+
+Pause clients before sealing. From `seal_migration`, the server refuses application writes, including polls and fetches that commit offsets. Reads without an offset commit remain possible. A shard checks up to 16 local partition slots per tick and reports a receipt only after a durable checkpoint. Allow for several passes over all slots, checkpoint I/O and replication before the export reaches `Sealed`.
+
+Offset commits can still change during capture. Copy each offset table once, after the source seals.
+
+Before issuing a grant request, you can abort the export. If a grant reply is lost, resolve the original request before taking any other action. An abort during capture lets ordinary sends and offset commits continue while each partition confirms the abort. Once sealing starts, writes resume only after all partitions unseal.
+
+After the final copy, grant the export with its sealed manifest, the evidence digest and the target root. A grant permanently transfers authority to the destination. The source returns `ClusterMigrated` (15057) for writes and new cluster changes, including membership and release activation. Direct clients to the destination after it opens.
+
+After a grant or abort, `attest_migration(node_id, &request)` asks one source voter for proof of its decision. For HTTP, send `POST /cluster/migrations/attest` directly to each voter. Each voter authenticates its own reply with keyed BLAKE3 and the key from `cluster.migration.attestation_key_file`. A voter without a key returns `FeatureUnavailable`.
+
+## Import a cluster
+
+Use an empty destination with three metadata voters and authenticated replica links. Keep application clients away from the destination until it opens. The closed and prepared phases block application traffic with `ClusterImportClosed` (15058). Some catalog and routing reads remain available under their usual permissions. Only root can install the catalog, messages and offsets and read back the imported partition data.
+
+Use a root connection over TCP, QUIC or WebSocket for the transfer. Neither `ImportCatalog` nor `ImportPartition` has an HTTP route or a dedicated SDK method. In Rust, use `IggyClient::send_binary_request` with `ManageCluster` (702) for the `ImportCatalog` action. Send `ImportPartition` (704) to the partition primary with `IggyClient::send_binary_request_to_replica`. If it returns `NotPrimary`, refresh the primary before retrying.
+
+Select new user IDs in ascending order. At most 65,536 lower IDs can be vacant. With only the bootstrap account at ID 0, the first new ID can be 65,537. The next can be 65,538 if the same batch installs 65,537 first. Each batch can contain at most two users.
+
+Each partition can transfer up to 262,144 offsets for each of consumers, consumer groups and external groups. Check all three tables after sealing. A transfer that exceeds a table or reply limit cannot safely continue with a partial table.
+
+For a supervised transfer, follow [Move to an independent cluster](https://iggy.apache.org/docs/server/upgrading#move-to-an-independent-cluster) from the start. `iggy-upgrade` verifies the grant and signs the opening only for a transfer recorded in its own journal.
+
+For a manual transfer, keep the signing key with the independent verifier throughout the following steps.
+
+1. Call `begin_import` or `POST /cluster/imports` with the migration ID, generation, source UID, manifest and verification key.
+2. Read each source partition with `ReadEnd`. Install streams, topics and consumer groups at their original IDs with `ImportCatalog`. Include each topic's `deleted_up_to_offset` values in partition ID order. Map users to free IDs and names. Send new passwords over a protected connection and reuse the same passwords on retries. The destination hashes them before replication. Tokens and sessions do not transfer.
+3. Copy messages with `ImportPartition` starting at `start_offset`. Once the source reports `Sealed`, repeat `ReadEnd` on every **source** partition and save its range. Finish copying up to but excluding `next_offset`. Copy all three offset tables from the sealed source. If an `Offsets` request installs only a prefix, advance by `stored` entries in consumer, consumer group and external group order. A retry with changed offsets fails with `ClusterRequestMismatch`.
+4. Read back the messages with `PollMessages` and `auto_commit=false` and compare them with the sealed source. Use `ReadOffsets` to compare each table. External group offsets can exceed the local log end. Call `prepare_import` or `POST /cluster/imports/prepare` with the computed target root. Fence each destination partition with the saved source range, including empty ranges. Wait for every replica to confirm.
+5. Grant the export only after verifying the fenced destination. Obtain replies to a fresh challenge from two different source voters. Verify both replies against the original voter identities and keys. Recompute the decision digest and archive both proofs.
+6. Set `source_cluster` and `target_cluster` in `MigrationOpening` to the original source and destination UIDs. Include the migration ID, generation, manifest digest, destination operation ID, prepared target root, fence root and verified grant digest. Compute `MigrationOpening::fence_root` from the saved sealed source ranges. Destination receipts alone cannot detect missing data. Use `MigrationOpening::sign` with the private key matching the public key from `begin_import`. Never sign after an abort.
+7. Call `open_import` or `POST /cluster/imports/open` with the destination operation, verified grant digest and signature. The destination trusts the signer to verify the source decision and does not contact the source. A signature mismatch returns `ClusterImportSignatureInvalid` (15064) and leaves the destination closed.
+
+See [Migration status and requests](https://iggy.apache.org/docs/binary-protocol/commands#migration-status-and-requests) for the attestation, decision digest, fence root and signed statement.
+
+There is no destination abort. Before a grant, if the transfer cannot be completed, abort the source export and confirm it is writable again. Keep the partial destination offline and provision an empty destination for a new attempt. After a grant, preserve the destination, signing key and certificate. Complete the same opening even if the source is unavailable. Never restart the source as a writer.
+
+## Retry a membership change
+
+Generate a nonzero 128-bit request ID once for each change. Save the ID, the observed membership revision and all arguments before sending. If the reply is lost, look up the operation by its original request ID. If the SDK reports an uncertain write, the session can block further metadata writes. Resolve that write with its session-local operation ID or log in again before replaying the exact same request. Reconnecting can resume the blocked session. Keep the original revision on a retry. While the request identity is retained, a replay returns the same operation ID with `existing` set. Read the operation by that ID to see its current state.
+
+In Go, `OperationUncertain` means the session still holds the mutation. A direct retry in that session returns `LaneBlocked`. Call `ResolveOperation(ctx, err.OperationID)` with the session-local ID from the `OperationUncertain` error, then look up the cluster operation by request ID. Alternatively, log in again and replay the original request with the same revision and arguments.
+
+A cancellation is a separate change. Give it a new request ID, the current revision and the operation ID to cancel. Keep the cancellation request unchanged if its reply is lost. Cluster operation IDs and session-local IDs for uncertain data writes belong to separate APIs.
+
+Sending the same identity with different action parameters fails with `ClusterRequestMismatch` (15001). A new request against a stale revision fails with `ClusterRevisionChanged` (15000). Read the members again before deciding whether to start a new operation.
+
+An admission can be dropped from history after its grant expires. A retry after that fails with `ClusterRevisionChanged`. Against the current revision, a dropped admission fails with `ClusterOperationActive` while another admission is pending and with `ClusterInvalidAdmissionExpiry` for its expired grant otherwise, and a dropped cancellation fails with `ClusterOperationNotFound`. A retry never admits the node again.
+
+## SDK methods
+
+Use the following names on your authenticated client. The table groups SDKs that use the same method names. For the other five changes, see [Cluster Placement](https://iggy.apache.org/docs/sdk/cluster-placement#sdk-methods).
+
+| Action | Rust, Python | Node.js, Java, PHP, Swift | Go, C++ | C# |
+| --- | --- | --- | --- | --- |
+| Read members | `get_cluster_members_page` | `getClusterMembersPage` | `GetClusterMembersPage` | `GetClusterMembersPageAsync` |
+| Read status | `get_cluster_operation` | `getClusterOperation` | `GetClusterOperation` | `GetClusterOperationAsync` |
+| Admit | `admit_cluster_node` | `admitClusterNode` | `AdmitClusterNode` | `AdmitClusterNodeAsync` |
+| Cancel | `cancel_cluster_operation` | `cancelClusterOperation` | `CancelClusterOperation` | `CancelClusterOperationAsync` |
+| Promote | `promote_metadata_voters` | `promoteMetadataVoters` | `PromoteMetadataVoters` | `PromoteMetadataVotersAsync` |
+| Remove vote | `remove_metadata_voter` | `removeMetadataVoter` | `RemoveMetadataVoter` | `RemoveMetadataVoterAsync` |
+| Activate | `activate_release` | `activateRelease` | `ActivateRelease` | `ActivateReleaseAsync` |
+
+For admission, derive the verifier from a fresh secret and the `cluster_id` on the members page. The `cluster_uid` from the identity read identifies the metadata change log and can differ from the ID used for admission. Pass a typed `JoinGrantVerifier` in Rust and Python, 32 raw bytes in Go, Node.js and Swift, and 64 hexadecimal characters in Java, C#, C++ and PHP. The last column shows how to select the original request when you need to recover its operation ID.
+
+| SDK | Request ID | Secret and verifier | Request selector |
+| --- | --- | --- | --- |
+| Rust | `ClusterRequestId::generate()?` | `JoinGrantSecret::generate()?`, then `secret.verifier(cluster_id)` | `ClusterOperationSelector::Request(request_id)` |
+| Python | `generate_cluster_request_id()` | `JoinGrantSecret.generate()`, then `secret.verifier(cluster_id)` | `request_id=request_id` |
+| Node.js | `generateClusterRequestId()` | `generateJoinGrantSecret()`, then `deriveJoinGrantVerifier(clusterId, secret)` | `{ selector: { request: requestId } }` |
+| Go | `iggcon.NewClusterRequestID()` | `iggcon.NewJoinGrantSecret()`, then `secret.Verifier(clusterID)` | `iggcon.ClusterOperationSelector{RequestID: &requestID}` |
+| Java | `ClusterRequestId.generate()` | `JoinGrant.generateSecret()`, then `JoinGrant.deriveJoinGrantVerifier(clusterId, secret)` | `new ClusterOperationSelector.Request(requestId)` |
+| C# | `ClusterRequest.NewRequestId()` | `JoinGrant.GenerateSecret()`, then `JoinGrant.DeriveJoinGrantVerifier(clusterId, secret)` | `new ClusterOperationSelector.Request(requestId)` |
+| C++ | `iggy::GenerateClusterRequestId()` | `iggy::GenerateJoinGrantSecret()`, then `iggy::DeriveJoinGrantVerifier(cluster_id, secret)` | `iggy::ClusterOperationSelector::Request(request_id)` |
+| PHP | `Client::generateClusterRequestId()` | `Client::generateJoinGrantSecret()`, then `Client::deriveJoinGrantVerifier($cluster_id, $secret)` | `['request' => $request_id]` |
+| Swift | `UInt128Value.random()` | `JoinGrant.generateSecret()`, then `try JoinGrant.deriveJoinGrantVerifier(clusterID: clusterID, secret: secret)` | `.request(requestID)` |
+
+Rust, Python, C++ and PHP expose the methods over TCP, QUIC, WebSocket and HTTP. Use the async client in Python, `iggy::IggyBlockingClient` in C++ and `Iggy\Client` in PHP. C# supports TCP and HTTP. In Java, call `client.system()` on the blocking TCP or HTTP client or on the asynchronous TCP client. Go, Node.js and Swift use TCP. In Go, use `cluster, ok := client.(iggcon.ClusterClient)` on the result of `NewIggyClient`. When `ok` is true, call the methods on `cluster` with a context first. In Node.js, call the methods on `client.cluster`.
+
+Keep revisions and operation IDs at their full unsigned 64-bit width. Java uses `BigInteger`, Node.js uses `bigint` and PHP returns decimal strings. The HTTP API uses JSON integers for those fields and 32 hexadecimal digits for request, cluster and disk IDs.
+
+`GET /cluster/members` includes the committed activation level in `iggy-activation-level` and the target of an unfinished activation in `iggy-pending-activation` (0 when none is pending). The `iggy-replica-auth` header reports whether the responding server authenticates replica links (`true` or `false`).
+
+The HTTP routes are `GET /cluster/members`, `POST /cluster/members` to admit, `GET /cluster/operations/active`, `GET /cluster/operations/{operation_id}`, `GET /cluster/operations/requests/{request_id}`, `POST /cluster/operations/{operation_id}/cancel`, whose body carries the `request_id` and the `expected_revision`, `POST /cluster/metadata/voters`, `POST /cluster/metadata/voters/remove` and `POST /cluster/activations`.
+
+Add `consistency=linearizable` to a read to have a follower relay it to the metadata primary, which holds the fresh evidence. The SDK HTTP clients add it to both reads.
