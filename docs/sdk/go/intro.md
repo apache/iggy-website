@@ -1,0 +1,337 @@
+# Go SDK
+
+> The Go SDK, a blocking client speaking the VSR wire protocol over TCP, and which servers it pairs with.
+
+Rendered page: https://iggy.apache.org/docs/sdk/go/intro/
+
+Source: https://github.com/apache/iggy/blob/master/docs/sdk/go/intro.mdx
+
+Docs version: the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors
+
+The Iggy Go SDK is a client library for interacting with the Iggy server from Go applications. It is a blocking client that speaks the VSR (Viewstamped Replication) wire protocol over TCP, with or without TLS. The package is available on [pkg.go.dev](https://pkg.go.dev/github.com/apache/iggy/foreign/go) and the source code lives in [foreign/go](https://github.com/apache/iggy/tree/server-0.10.0/foreign/go).
+
+## Server compatibility
+
+The SDK and the server must speak the same wire protocol. Tagged releases up to `v0.8.0` predate VSR (and the current API) and pair only with servers of the same era. The current SDK speaks VSR only. This page targets server `0.10.0`. Use a compatible SDK release or edge version. When working from source, build the SDK and the server from the same repository checkout.
+
+## Installation
+
+The current source requires Go 1.25 or newer. Run these commands from your application module:
+
+```bash
+go get github.com/apache/iggy/foreign/go
+```
+
+To pin the release that matches server 0.10.0:
+
+```bash
+go get github.com/apache/iggy/foreign/go@v0.10.0
+```
+
+For unreleased changes, use the local SDK replacement shown in the [repository examples](https://iggy.apache.org/docs/sdk/go/examples). A published edge tag need not contain every change in your checkout.
+
+## Quick start
+
+The snippets below follow the [getting-started example](https://github.com/apache/iggy/tree/server-0.10.0/examples/go/getting-started). Stream, topic, and partition IDs are **0-based**: the first partition of a topic is partition `0`.
+
+Run the server from the repository root with disposable development data and no root credential overrides:
+
+```bash
+cargo run --bin iggy-server -- --fresh --with-default-root-credentials
+```
+
+`--fresh` **wipes this replica's local data directory**. `IGGY_ROOT_USERNAME` and `IGGY_ROOT_PASSWORD` take precedence over the flag. Bootstrap settings do not replace recovered credentials, including credentials recovered from cluster peers. The snippets use `iggy`/`iggy`. Run the producer before the consumer.
+
+### Producer
+
+```go
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+
+	"github.com/apache/iggy/foreign/go/client"
+	"github.com/apache/iggy/foreign/go/client/tcp"
+	iggcon "github.com/apache/iggy/foreign/go/contracts"
+	ierror "github.com/apache/iggy/foreign/go/errors"
+)
+
+func main() {
+	cli, err := client.NewIggyClient(
+		client.WithTcp(tcp.WithServerAddress("127.0.0.1:8090")),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() {
+		if err := cli.Close(); err != nil {
+			log.Printf("Error closing client: %v", err)
+		}
+	}()
+
+	ctx := context.Background()
+	if err := cli.Connect(ctx); err != nil {
+		log.Fatal(err)
+	}
+
+	if _, err := cli.LoginUser(ctx, "iggy", "iggy"); err != nil {
+		log.Fatal(err)
+	}
+
+	// Re-running this example is fine: an existing stream or topic is not an error.
+	if _, err := cli.CreateStream(ctx, "sample-stream", nil); err != nil &&
+		!errors.Is(err, ierror.ErrStreamNameAlreadyExists) {
+		log.Fatal(err)
+	}
+
+	streamId, err := iggcon.NewIdentifier("sample-stream")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if _, err := cli.CreateTopic(
+		ctx,
+		streamId,
+		"sample-topic",
+		nil,
+	); err != nil && !errors.Is(err, ierror.ErrTopicNameAlreadyExists) {
+		log.Fatal(err)
+	}
+
+	topicId, err := iggcon.NewIdentifier("sample-topic")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	message, err := iggcon.NewIggyMessage([]byte("Hello from Go!"))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if _, err := cli.SendMessages(
+		ctx,
+		streamId,
+		topicId,
+		iggcon.None(),
+		[]iggcon.IggyMessage{message},
+	); err != nil {
+		log.Fatal(err)
+	}
+
+	log.Println("Message sent")
+}
+```
+
+`CreateTopic` accepts `*iggcon.TopicOptions`. A nil value selects server defaults. `CreateStream` accepts `*iggcon.StreamOptions`. `UpdateTopic`, `UpdateStream` and `UpdateUser` accept typed patches. `DescribeOptions` lists the keys and mutability flags.
+
+> Unreleased: if the entity does not exist, `GetStream`, `GetTopic`, `GetConsumerGroup`, `GetUser` and `GetClient` return nil and no error, as the Rust SDK returns `None`. If the stream or the topic of a group does not exist, `GetConsumerGroup` returns `ierror.ErrStreamIdNotFound` (1009) or `ierror.ErrTopicIdNotFound` (2010). For a missing entity, `v0.10.0` returns `ierror.ErrStreamIdNotFound` (1009), `ierror.ErrTopicIdNotFound` (2010), `ierror.ErrConsumerGroupIdNotFound` (5000) or `ierror.ErrResourceNotFound` (20) instead, and its `GetClient` panics.
+
+```go
+stream, err := cli.GetStream(ctx, streamID)
+if err != nil {
+	return err
+}
+if stream == nil {
+	log.Println("The stream does not exist")
+	return nil
+}
+log.Printf("Stream %q has %d topics", stream.Name, len(stream.Topics))
+```
+
+### Consumer
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/apache/iggy/foreign/go/client"
+	"github.com/apache/iggy/foreign/go/client/tcp"
+	iggcon "github.com/apache/iggy/foreign/go/contracts"
+)
+
+func main() {
+	cli, err := client.NewIggyClient(
+		client.WithTcp(tcp.WithServerAddress("127.0.0.1:8090")),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() {
+		if err := cli.Close(); err != nil {
+			log.Printf("Error closing client: %v", err)
+		}
+	}()
+
+	ctx := context.Background()
+	if err := cli.Connect(ctx); err != nil {
+		log.Fatal(err)
+	}
+
+	if _, err := cli.LoginUser(ctx, "iggy", "iggy"); err != nil {
+		log.Fatal(err)
+	}
+
+	streamId, err := iggcon.NewIdentifier("sample-stream")
+	if err != nil {
+		log.Fatal(err)
+	}
+	topicId, err := iggcon.NewIdentifier("sample-topic")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	offset := uint64(0)
+	partitionId := uint32(0)
+	consumer := iggcon.DefaultConsumer()
+
+	for {
+		polled, err := cli.PollMessages(
+			ctx,
+			streamId,
+			topicId,
+			partitionId,
+			consumer,
+			iggcon.OffsetPollingStrategy(offset),
+			iggcon.WaitPollOptions(5*time.Second),
+		)
+		if err != nil {
+			log.Fatal(err)
+		}
+
+		if len(polled.Messages) == 0 {
+			time.Sleep(500 * time.Millisecond)
+			continue
+		}
+
+		for _, message := range polled.Messages {
+			fmt.Printf("Offset: %d, Payload: %s\n",
+				message.Header.Offset, string(message.Payload))
+			offset = message.Header.Offset + 1
+		}
+	}
+}
+```
+
+The consumer reads partition `0` independently and keeps its offset only in memory. Restarting reads from offset `0` again, or the earliest retained message if older messages were removed.
+
+Uncompressed payloads and user headers alias the reply buffer, so retaining their slices pins the whole reply. Copy those bytes to retain only the message you need. S2 decompression allocates a separate payload buffer.
+
+## TLS
+
+Replace the quick-start client constructor with the following TCP options. Start the TLS server as shown on the [examples page](https://iggy.apache.org/docs/sdk/go/examples#tls). The development CA path below is relative to `examples/go`:
+
+```go
+cli, err := client.NewIggyClient(
+	client.WithTcp(
+		tcp.WithServerAddress("localhost:8090"),
+		tcp.WithTLS(
+			tcp.WithTLSCAFile("../../core/certs/iggy_ca_cert.pem"),
+			tcp.WithTLSDomain("localhost"),
+		),
+	),
+)
+```
+
+`tcp.WithTLSValidateCertificate` controls certificate validation. The client also accepts `client.WithLogger` for a custom `*slog.Logger` and runs a built-in heartbeat loop (every 5 seconds by default) once connected.
+
+## Payload encryption
+
+With the SDK built from source, `client.WithEncryptor` encrypts the payload and user headers of each message before `SendMessages` sends it, and decrypts them after `PollMessages` returns them. The server stores only ciphertext:
+
+```go
+encryptor, err := iggcon.NewAes256GcmEncryptor(key) // 32 bytes; NewAes256GcmEncryptorFromBase64 takes base64
+if err != nil {
+	log.Fatal(err)
+}
+cli, err := client.NewIggyClient(
+	client.WithTcp(tcp.WithServerAddress("localhost:8090")),
+	client.WithEncryptor(encryptor),
+)
+if err != nil {
+	log.Fatal(err)
+}
+```
+
+The output is the 12-byte nonce, then the ciphertext with its 16-byte tag, the format of the Rust SDK's `Aes256GcmEncryptor`. With the same key and without S2 compression, both SDKs read each other's messages. With S2, the Go client compresses the encrypted payload, and the Rust SDK cannot decrypt it. A message that does not decrypt fails the poll with `ErrCannotDecryptData`. With an encryptor, `PollMessages` refuses `iggcon.OnReadCommit()` with `ErrInvalidConfiguration`, because the server would store the offset before the client decrypts. `reader.NewPartitionReader` and `reader.NewIggyConsumer` refuse such a client with `ErrFeatureUnavailable`.
+
+## Username and password limits
+
+When built from source, the Go SDK checks field lengths in bytes before it sends a request. `CreateUser` returns `ErrInvalidUsername` for usernames over 50 bytes and `ErrInvalidPassword` for passwords over 100 bytes. `ChangePassword` applies the 100-byte limit to both the current and new passwords.
+
+If an older client set a password longer than 100 bytes, change it to 100 bytes or fewer before you upgrade. Otherwise, `ChangePassword` rejects the current password with `ErrInvalidPassword`.
+
+## Delivery semantics
+
+`SendMessages` returns the placements reported by the server. An uncertain mutation retains its frozen request and original identity. Reconnection binds the existing session before attempting a new registration. `ResolveOperation` retries the retained identity, and `AbandonOperation` releases local state without undoing the server result. Keep the same client for recovery. A fresh send after losing receipt access can duplicate work.
+
+Crash durability follows the topic's `durability` policy: `replicated` confirms replication, while `persisted` also waits for the required replicas to persist the message data. See [Durability](https://iggy.apache.org/docs/server/durability). An empty confirmation list is a valid success but does not by itself prove that new messages were appended.
+
+## Consumer groups
+
+The client exposes `CreateConsumerGroup`, `JoinConsumerGroup`, `LeaveConsumerGroup`, `GetConsumerGroups` and `SyncConsumerGroup`. A one-shot `PollMessages` reads an explicit partition. Use `reader.NewPartitionReader` or `reader.NewIggyConsumer` with `iggcon.NewGroupConsumer` to read the full assignment.
+
+The reader joins, refreshes assignments and leaves on `Close`. Its default wait is five seconds. `Commit` stores a delivered checkpoint after processing. `iggcon.AutoCommitPolicy(iggcon.DefaultAutoCommit())` selects automatic commits after processing. See [Deferred polling](https://iggy.apache.org/docs/sdk/deferred-polling).
+
+> Unreleased: if the group does not exist, the reader fails with `ierror.ErrConsumerGroupNameNotFound` (5003), which wraps the `ierror.ErrConsumerGroupIdNotFound` (5000) of the server. If the group disappears later, `Next` returns that error in a `reader.ReadError`. `v0.10.0` returns the 5000 alone, so `errors.Is(err, ierror.ErrConsumerGroupIdNotFound)` matches in both versions.
+
+## Geo topics and their shadow topics
+
+> Unreleased: `v0.10.0` has no geo consumer. Build the SDK from source until a later release ships it.
+
+A geo topic exists in each datacenter under the same stream and topic name. The messages written in another datacenter are in a read-only shadow topic of the same name, such as `payments` in the stream `__shadow_dc-b_orders`. `reader.NewIggyGeoConsumer` reads the topic in this cluster and each of its shadow topics as one consumer:
+
+```go
+group, _ := iggcon.NewIdentifier("billing")
+consumer, err := reader.NewIggyGeoConsumer(ctx, client, stream, topic, iggcon.NewGroupConsumer(group),
+    reader.GeoOptions{Sources: reader.GeoSourcesBoth})
+if err != nil {
+    return err
+}
+defer consumer.Shutdown(context.WithoutCancel(ctx))
+for {
+    received, err := consumer.Next(ctx)
+    var readError *reader.GeoReadError
+    if errors.As(err, &readError) {
+        // The consumer reads on after an error of one topic.
+        log.Printf("read error: %v", readError)
+        continue
+    }
+    if err != nil {
+        return err
+    }
+    fmt.Printf("from %s: %s\n", received.Origin, received.Message.Payload)
+    if err := consumer.Commit(ctx, received.Checkpoint); err != nil {
+        return err
+    }
+}
+```
+
+| Field of `GeoOptions` | Default | Behavior |
+| --- | --- | --- |
+| `Sources` | `GeoSourcesBoth` | Read the topic in this cluster, its shadow topics, or both |
+| `DiscoveryInterval` | Five seconds | How often the consumer looks for shadow topics that appeared or went away |
+
+The reader options after `GeoOptions` apply to the reader of each topic. Each topic is an ordinary group of the same name, with its own offsets and its own partition assignment. Create the group on the topic in this cluster first. The consumer creates it on a shadow topic that has none.
+
+`Commit` stores the checkpoint in the topic that handed it over. Order holds within one origin and partition only, and shadow messages arrive seconds after local ones. Pass the `Origin` of a `GeoReadError` to `Seek` to move a stopped partition. `Origin` is a pointer and is `nil` when the search for shadow topics fails, so check it before you dereference it. The consumer needs a group named by its name. When it reads the topic in this cluster, the consumer refuses a topic that is not a geo topic and a shadow stream. See [Geo topics](https://github.com/apache/iggy/blob/master/core/server/docs/GEO_TOPICS.md#consumers) for how positions move between datacenters.
+
+## Connection strings and metadata
+
+`client.ParseConnectionString` returns TCP options from a connection string. Pass them to `client.WithTcp` when constructing the client. It accepts credentials, TLS and reconnect options. Use `GetMetadataChanges` to read resource or activity changes without listing the entire catalog. Raw requests can target a replica with `SendBinaryRequestToReplica`. See [Metadata changes](https://iggy.apache.org/docs/sdk/metadata-changes) for restart and retention behavior.
+
+## Server snapshots
+
+With the SDK built from source, call `cli.Snapshot(ctx, compression, snapshotTypes)` to download server diagnostics as ZIP bytes. Sign in with the global `manage_servers` permission. The call times out after 30 seconds or at the context deadline, whichever comes first.
+
+Use `iggcon.SnapshotCompressionStored` for uncompressed entries. A nil or empty slice requests an empty archive. Pass `[]iggcon.SystemSnapshotType{iggcon.SystemSnapshotTypeAll}` for the full diagnostic set, which excludes the development-only `Test` section.
+
+## Examples
+
+A runnable getting-started example with producer, consumer, and TLS flags lives in [examples/go](https://github.com/apache/iggy/tree/server-0.10.0/examples/go). See the [examples page](https://iggy.apache.org/docs/sdk/go/examples) for how to run it.

@@ -1,0 +1,61 @@
+# Multi-Leader Partitions
+
+> How partition primaries, replication factors and client routing distribute work across Iggy nodes.
+
+Rendered page: https://iggy.apache.org/docs/clustering/multi-leader/
+
+Source: https://github.com/apache/iggy/blob/master/docs/clustering/multi-leader.mdx
+
+Docs version: the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors
+
+A primary orders writes for one consensus group. Iggy has one metadata group and a separate group for each partition. Multi-leader partitions let different nodes lead different partitions at the same time.
+
+## Place partition primaries
+
+New partitions spread their primaries across eligible nodes. The metadata primary also rebalances existing primaries after changes such as a failed node returning. Before granting a move, it captures the source's commit point and checks that the target has applied messages through that point. A view-change quorum must confirm the same partition and view. The metadata primary moves no primary of a partition until its replica move ends. Each partition still has one primary at a time, and its messages retain a partition-local order.
+
+An overloaded node hands off a partition primary only when enough backups confirm a view-change quorum with it. It takes no new primaries until it recovers. A node that took a moved primary and lost it, or stopped answering as ready within the next 4 minutes, gets further moves only after a growing wait. A node that lost a primary in a view change that no move planned, for example when its backups stopped hearing it, gets no moves for 4 minutes. See [Overloaded nodes](https://iggy.apache.org/docs/clustering/configuration#overloaded-nodes).
+
+```mermaid
+flowchart LR
+    C[Client] --> M[Metadata primary]
+    M --> R[Partition routes]
+    C --> A[Node A: partition 0 primary]
+    C --> B[Node B: partition 1 primary]
+    C --> D[Node C: partition 2 primary]
+```
+
+Metadata leadership does not tell a client where every message write belongs. Clients discover a partition's current primary and send partition requests there. A route also identifies the partition's history and ownership generation, so an old request cannot act on a replacement partition.
+
+## Select copies per topic
+
+`replication_factor` selects how many nodes store each partition of a topic. The value is fixed at topic creation. It must be from 1 through 32 and no greater than the cluster node count.
+
+When the request omits it, `cluster.default_replication_factor` applies. Its default is `all`. The metadata group always uses the full cluster roster. A topic with fewer copies does not reduce the metadata quorum requirement.
+
+```toml
+[cluster]
+default_replication_factor = 3
+```
+
+This configuration requires at least three cluster nodes. A topic can override it at creation. Increasing the number of partitions does not change the factor.
+
+A factor of one provides no replica redundancy. A factor of two stops writes when either copy is unavailable. With three copies, the partition can tolerate one unavailable replica. See [Durability](https://iggy.apache.org/docs/clustering/durability) for the quorum rules and persistence policies.
+
+When creating a topic, the coordinator checks the write quorum for the requested replication factor or the cluster default if you omit it. When adding partitions, it uses the topic's stored factor when available. A peer can decline primaries because it is recovering or shutting down. As soon as the coordinator starts handing off its primaries for shutdown, it stops counting its own copy toward the write quorum for new partitions. If it cannot confirm enough copies, it returns `TransientNotAccepted`.
+
+At startup and after a metadata view change, the coordinator waits for each voter to answer its first readiness probe or for the probe to fail or time out. The readiness report expires as soon as the oldest positive peer answer expires. Until the coordinator refreshes the report, `CreateTopic` and `CreatePartitions` can return `TransientNotAccepted` even if enough other voters are ready.
+
+On `TransientNotAccepted`, retry the same request with backoff. Placement can resume once the coordinator has a fresh report for the current view, an eligible primary and a write quorum.
+
+## Route clients
+
+Rust, Go, Java, C# and Node.js have native partition routing. Python, C++ and PHP use the Rust SDK through bindings. Swift has its own TCP client. Follow the individual [SDK guides](https://iggy.apache.org/docs/sdk/introduction) for supported recovery operations.
+
+HTTP can forward a request to the correct primary in one hop. It needs the cluster authentication and shared JWT configuration described in [Security](https://iggy.apache.org/docs/clustering/security). Keep clocks synchronized because forwarding proofs expire after ten seconds.
+
+## Operate the cluster
+
+Every node must run the same server build, or stable releases that the [release compatibility table](https://iggy.apache.org/docs/server/upgrading#release-compatibility) lists, and the same effective number of replica links per peer. There is no rolling upgrade between 0.9 and 0.10. The roster supports at most 32 nodes.
+
+More replica connections per peer can spread replication traffic across shards. This does not change the replication factor or quorum. Retain separate data directories for nodes and advertise addresses reachable by clients.

@@ -1,0 +1,69 @@
+# Client Failover
+
+> Route requests to partition primaries and handle reconnects without losing an uncertain operation's identity.
+
+Rendered page: https://iggy.apache.org/docs/clustering/client-failover/
+
+Source: https://github.com/apache/iggy/blob/master/docs/clustering/client-failover.mdx
+
+Docs version: the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors
+
+A cluster has a metadata primary and separate partition primaries. SDKs discover both. Reaching the metadata primary does not mean that the same node owns every partition request.
+
+## Where requests are served
+
+Metadata reads can use a replica's local state. A caller that needs a known metadata change can carry a minimum metadata operation and wait for that node to catch up. Counters on other nodes can lag a successful write until a later prepare or commit broadcast. HTTP reads that request `consistency=linearizable` require a settled metadata primary with an active quorum lease. A primary that loses its lease refuses them with `503 not_primary`.
+
+After the primary steps down, while no other primary is known, the refusal depends on [HTTP forwarding](#http-forwarding). With forwarding active, a control-plane read is retried until its forwarding deadline and then fails with `503 no_reachable_primary`. Without forwarding it fails at once with `503 not_primary`. Both are safe to retry.
+
+Partition requests use the partition route. It identifies the primary, view, partition incarnation and metadata progress. An incarnation identifies one history of a partition. Recreating a partition changes that identity. Consumer group operations also carry an ownership generation, so a former member cannot store progress for a new owner.
+
+Moving a partition to another set of voters starts a new configuration epoch. The new voters can run lower views than the old ones, so the SDK orders routes by incarnation, then by configuration epoch, then by view. A client that does not report epoch routing gets `EpochRoutesRequired` for a moved partition. Partitions that never moved keep their routes.
+
+The SDK retains this context with a request. A route refresh does not replace the history of an already uncertain operation. `HistoryUnavailable` requires an application decision about the new history. Readers expose a seek operation to choose a new start.
+
+The Rust SDK caches each partition route. A route is looked up again before the next request once five seconds passed since its last lookup and since its primary last answered a request for any partition, and the lookup asks the metadata primary first. A node that hands its partitions off answers nothing as a primary, so a client that writes to a partition only now and then finds the new primary instead of waiting for a slow node to refuse the request.
+
+A primary that hands a partition off to another replica refuses new requests for the partition with `TransientNotAccepted` until the handoff ends. It waits half a second at most for accepted writes that are not committed yet, and leaves the rest to the next primary. It first applies every write it knows is committed and finishes the disk writes it started, which can take longer. Its refusal names its view.
+
+A node can also refuse a partition request with `TransientNotAccepted` before the partition sees it, for example while the node catches up on metadata. After a partition write waits for a route, partition setup, a mode change or an upload, the node checks the session, metadata freshness and permissions again before submitting the write. It returns `StaleClient` if the session ended, `TransientNotAccepted` if metadata freshness expired and `Unauthorized` if the caller lost permission.
+
+A poll with auto-commit can store its offset before the node finishes checking the result. If metadata freshness expires, or if the node can no longer serve a linearizable poll as metadata primary, the node returns `TransientNotCommitted` (HTTP 504). Retrying from the stored offset could skip messages that the caller never received.
+
+The Rust SDK retries `TransientNotAccepted` refusals on the same route after a backoff, and looks the route up again only once two seconds passed since the last lookup. A refusal that names a newer view than the route means that the handoff started, so the SDK asks the metadata primary for the route at once.
+
+A partition write that waits two seconds for its reply makes the Rust SDK ask another replica for the route, and it asks again every two seconds. When the partition has a new primary, the SDK sends the same request there, with the same session and request number. The new primary answers it from its log, so the write does not wait for the old primary until its deadline.
+
+## Reconnect and bind
+
+Binary login registers a logical session and a binding secret. Additional connections and reconnects bind that session. The client can therefore keep connections to several partition primaries without creating an unrelated identity for every link.
+
+A stale link does not always mean the logical session ended. The SDK closes that link and tries to bind again. A terminal session refusal requires new registration. Logout, session expiry and account deactivation end the session.
+
+With server 0.10.1-edge.2, a password change keeps only the submitting binary session of the account. A valid personal access token can open a new session after a password change. Deleting or expiring the token ends access for sessions opened with it.
+
+Advertised endpoints must be reachable from the client network. The SDK uses the endpoints returned by cluster metadata. See [Configuration](https://iggy.apache.org/docs/clustering/configuration) for network selectors and TLS names.
+
+## Retain uncertain mutations
+
+A request rejected before admission can be retried within its deadline. A lost reply after sending is different: the operation can already be committed. Retained-operation SDKs preserve its original identity and payload instead of submitting a fresh mutation.
+
+Resolution requires a matching final committed-result proof. A successful status or a nonzero log position alone is insufficient. A committed business rejection is also a definitive result. An uncertain operation remains retained when resolution times out.
+
+`resolve_operation` and its language equivalents retry a retained mutation. `abandon_operation` frees local state without undoing or determining the server result. `OperationNotRetained` does not prove that nothing committed. Keep the same client for recovery and handle the error before retrying application work.
+
+Once the original session ends, the client cannot recover its receipt through a new login. Bounded client retention can also prevent recovery. The [SDK guides](https://iggy.apache.org/docs/sdk/introduction) describe each language's error types and limits. Swift does not retain an uncertain offset store or delete.
+
+## Consumer progress
+
+Use [checkpoint commits](https://iggy.apache.org/docs/sdk/deferred-polling) after processing. A checkpoint retains the partition history and owner that delivered the data. Committing only a numeric offset loses that context.
+
+A committing deferred read can lose its reply after storing an offset. The client reports uncertain fetch progress and blocks affected progress calls until recovery or explicit abandonment. Stateless reads and offset inspection remain available. Abandonment does not roll back a stored offset.
+
+Readers group targets by primary and refresh routes after changes. They can stop a partition on a history change or an undecodable message. Inspect the reported error before seeking past it.
+
+## HTTP forwarding
+
+A contacted HTTP node can forward to the correct primary in one hop. The route and request carry a signed relay proof, and the destination authenticates the bearer independently. Configure shared JWT key material and synchronize clocks. Proofs expire after ten seconds.
+
+Forwarding does not make every ambiguous operation safe to replay. HTTP `ack=none` confirms dispatch only. A deferred read that commits uses POST, and a lost reply can leave its progress uncertain. See [Cluster security](https://iggy.apache.org/docs/clustering/security).
