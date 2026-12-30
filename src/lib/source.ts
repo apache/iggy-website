@@ -18,11 +18,32 @@
  */
 
 import { docs, docs08, docs09, docs0_10, blogPosts, organizations } from "fumadocs-mdx:collections/server";
+import { findParent, type Root } from "fumadocs-core/page-tree";
 import { loader } from "fumadocs-core/source";
+
+function groupSdkGuides(tree: Root) {
+  for (const [guideUrl, introUrl] of [
+    ["/docs/introduction/getting-started", "/docs/sdk/rust/intro"],
+    ["/docs/introduction/getting-started-python", "/docs/sdk/python/intro"],
+  ]) {
+    const from = findParent(tree, guideUrl);
+    const to = findParent(tree, introUrl);
+    if (!from || !to || from === to) continue;
+
+    const guide = from.children.findIndex((node) => node.type === "page" && node.url === guideUrl);
+    const intro = to.children.findIndex((node) => node.type === "page" && node.url === introUrl);
+    if (guide < 0 || intro < 0) continue;
+
+    const [page] = from.children.splice(guide, 1);
+    to.children.splice(intro + 1, 0, page);
+  }
+  return tree;
+}
 
 export const source = loader({
   baseUrl: "/docs",
   source: docs.toFumadocsSource(),
+  pageTree: { transformers: [{ root: groupSdkGuides }] },
 });
 
 // The frozen docs of each release. Kept out of search, the sitemap and

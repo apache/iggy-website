@@ -17,6 +17,15 @@
  * under the License.
  */
 
+export const agentGuidePath = "ai/agent-event-log.mdx";
+export const agentGuideSource = "src/components/docs/agent-log.mdx";
+
+export const guideSources = {
+  "clustering/geo-topics.mdx": "core/server/docs/GEO_TOPICS.md",
+  "server/tiered-storage.mdx": "core/server/README.md",
+  "sdk/java/flink.mdx": "foreign/java/external-processors/iggy-connector-flink/iggy-connector-library/README.md",
+};
+
 // The GitHub file of a docs page, for the source link of the page and the
 // Source line of its Markdown copy. content/docs is fetched from two
 // repositories (see scripts/fetch-docs.mjs), and connectors/ comes from
@@ -27,6 +36,11 @@
  * @returns {string}
  */
 export function docsSourceUrl(path) {
+  if (path === agentGuidePath) return `https://github.com/apache/iggy-website/blob/main/${agentGuideSource}`;
+  if (Object.hasOwn(guideSources, path)) {
+    const section = path === "server/tiered-storage.mdx" ? "#tiered-storage" : "";
+    return `https://github.com/apache/iggy/blob/master/${guideSources[path]}${section}`;
+  }
   const [first, ...rest] = path.split("/");
   return first === "connectors"
     ? `https://github.com/apache/iggy-connectors/blob/master/docs/${rest.join("/")}`

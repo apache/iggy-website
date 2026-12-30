@@ -27,9 +27,24 @@
  * a component that has no entry here.
  */
 
+import { agentEvents, architecture, benchmarks, platform, proposals, useCases } from "../src/lib/docs-overview.mjs";
+
 const SITE = "https://iggy.apache.org";
 
+function link({ label, url }) {
+  const href = url.startsWith("#") ? `${SITE}/docs/${url}` : new URL(url, SITE).href;
+  return `[${label}](${href})`;
+}
+
+function topics(items) {
+  return items.map(({ title, url, description, links }) => {
+    const guides = links ? " " + links.map(link).join(" · ") : "";
+    return `- ${link({ label: title, url })}. ${description}${guides}`;
+  }).join("\n");
+}
+
 export const DIAGRAM_TEXT = {
+  AgentLog: agentEvents.map(({ offset, action, state }) => `- Offset ${offset}. ${action}. ${state}`).join("\n"),
   Bench090DurabilityChart: `**Chart: Replicated vs. Persisted.** Side-by-side panels compare the 0.9.0 release and the next-version development snapshot. Each panel shows Replicated and Persisted producer latency on the same linear scale starting at zero. Controls select single node or 3-node cluster and p50, p99 or p999. All four measurements use 20 pinned producers with an aggregate rate limit of 800 MB/s. Replicated waits for quorum commit and local application. Persisted also requires recoverable stable-storage copies at the quorum. The full measurements appear in the expandable tables below.`,
   Bench090LatencyChart: `**Chart: latency, 0.9.0 versus a development snapshot, per iggy-bench workload.** Three headline tiles (3-node cluster, persisted, 20 producers at p999 and p99, and single node, 20 producers at p999), then an interactive chart limited to workloads with lower p50, p99 and p999 latency, with two dots per row on a log scale, one for the 0.9.0 release and one for the development branch that follows it. It switches between single node and 3-node cluster, between p50, p99 and p999, and between table order and biggest percentage reduction. Each version uses its own iggy-bench client. The expandable “Full benchmark results” section below contains all measurements, including regressions and achieved throughput.`,
 
@@ -53,16 +68,39 @@ export const DIAGRAM_TEXT = {
 
   ConsumerGroupViz: `**Diagram: Consumer group.** Three consumers in one group share six partitions: consumer A polls P0 and P3, consumer B polls P1 and P4, and consumer C polls P2 and P5. Within a group, each partition has at most one member allowed to poll it. Members joining or leaving trigger a rebalance, and pending handoffs can pause polling briefly.`,
 
-  DocsHero: `**Apache Iggy: hyper-efficient message streaming.** A persistent message streaming platform written in Rust, built for millions of messages per second with low latency: sub-millisecond P99 tail latency, multi-GB/s throughput on a single node, and batched disk I/O with io_uring and vectored writes on Linux. The name comes from the Italian Greyhound.
+  DocsHero: `**Apache Iggy documentation**
 
-Start here:
+Hyper-Efficient Message Streaming at Laser Speed
 
-- [Getting started](${SITE}/docs/introduction/quickstart): run the server and send your first message.
-- [Architecture](${SITE}/docs/introduction/architecture): thread-per-core, io_uring and partition ownership.
-- [Connectors](${SITE}/docs/connectors/introduction): source and sink plugins for data integration, such as PostgreSQL, MongoDB, Elasticsearch, Iceberg and Quickwit.
-- [SDKs](${SITE}/docs/sdk/introduction): Rust, Python, Java, Go, Node.js, C#, C++ and PHP.
-- [Server configuration](${SITE}/docs/server/configuration): performance, storage and security settings.
-- [CLI](${SITE}/docs/cli/start), [Web UI](${SITE}/docs/web_ui/start) and [MCP server](${SITE}/docs/ai/mcp).`,
+Apache Iggy is a persistent message streaming platform written in Rust, capable of processing millions of messages per second at ultra-low latency.
+
+[Optional connectors](${SITE}/docs/connectors/introduction) link Iggy to external systems.
+
+[Quickstart](${SITE}/docs/introduction/quickstart) shows how to start a server and send your first message. Applications publish and consume messages directly through the [client SDKs](${SITE}/docs/sdk/introduction).
+
+**${benchmarks.title}**
+
+${benchmarks.description}
+
+${benchmarks.links.map(link).join(" · ")}
+
+**Architecture and design**
+
+${topics(architecture)}
+
+**Features**
+
+${topics(platform)}
+
+**Proposals**
+
+${proposals.map(link).join(" · ")}
+
+**Use cases**
+
+${topics(useCases)}
+
+Producers append messages to a persistent log. Consumers read at their own pace and can replay retained messages. Applications connect directly over [QUIC, WebSocket, TCP or HTTP](${SITE}/docs/server/networking). Run a [single server](${SITE}/docs/server/introduction) or a [cluster](${SITE}/docs/clustering/deploy) and [measure throughput and latency](${SITE}/docs/server/benchmarking) on your hardware.`,
 
   IoUringComparison: `**Diagram: epoll compared with io_uring.**
 

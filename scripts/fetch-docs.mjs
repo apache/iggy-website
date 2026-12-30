@@ -33,7 +33,6 @@
 
 import { execFileSync } from "child_process";
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -43,9 +42,13 @@ import {
   rmSync,
   statSync,
   watch,
+  writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, resolve, sep } from "path";
+import { agentGuideSource } from "../src/lib/docs-source.mjs";
+import { guideFiles, importGuides } from "./docs-guides.mjs";
+import { copyScreenshots, replaceScreenshots, screenshotTarget } from "./docs-screenshots.mjs";
 
 const CONTENT = "content/docs";
 const CONNECTORS = "connectors";
@@ -59,6 +62,7 @@ const PARTS = [
     repository: "apache/iggy",
     target: CONTENT,
     keep: CONNECTORS,
+    resources: true,
   },
   {
     variable: "IGGY_CONNECTORS_DOCS_DIR",
@@ -100,12 +104,18 @@ function localParts() {
     // The copy deletes each target file that the source does not have, so the
     // two must not overlap.
     const real = realpathSync(source);
-    const target = resolve(part.target);
-    if (existsSync(target) && (isInside(real, realpathSync(target)) || isInside(realpathSync(target), real))) {
-      fail(`${part.variable} is ${source}, which overlaps ${part.target}.`);
+    const assets = part.resources ? join(dirname(real), "assets") : undefined;
+    for (const dir of assets ? [real, assets] : [real]) {
+      const input = existsSync(dir) ? realpathSync(dir) : dir;
+      for (const target of [CONTENT, screenshotTarget]) {
+        const output = existsSync(target) ? realpathSync(target) : resolve(target);
+        if (isInside(input, output) || isInside(output, input)) {
+          fail(`${part.variable} is ${source}, which overlaps ${target}.`);
+        }
+      }
     }
     checkKeep(part, source);
-    return { ...part, source };
+    return { ...part, source, assets };
   });
 }
 
@@ -133,14 +143,16 @@ function entries(root, skip) {
  * Makes the target equal to the source, except keep. Unchanged files are not
  * written, because each write makes a running `next dev` rebuild the page.
  */
-function copyPart({ source, target, keep, label = source }) {
+function copyPart({ source, target, keep, assets, label = source }) {
   if (keep && existsSync(join(source, keep))) {
     console.error(`Docs: ignored ${join(source, keep)}. These docs live in apache/iggy-connectors.`);
   }
+  const screenshots = assets && copyScreenshots(assets);
   const from = entries(source, keep);
+  const guides = assets ? importGuides(realpathSync(source)) : new Map();
   const to = entries(target, keep);
   // Delete first, so that a file can replace a folder of the same name.
-  const sourceFiles = new Set(from.files);
+  const sourceFiles = new Set([...from.files, ...guides.keys()]);
   const sourceDirs = new Set(from.dirs);
   const stale = [
     ...to.files.filter((name) => !sourceFiles.has(name)),
@@ -148,12 +160,14 @@ function copyPart({ source, target, keep, label = source }) {
   ];
   for (const name of stale) rmSync(join(target, name), { recursive: true, force: true });
   let copied = 0;
-  for (const name of from.files) {
+  for (const name of sourceFiles) {
     const src = join(source, name);
     const dst = join(target, name);
-    if (existsSync(dst) && readFileSync(src).equals(readFileSync(dst))) continue;
+    const raw = guides.get(name) ?? readFileSync(src);
+    const contents = screenshots ? replaceScreenshots(name, raw, screenshots) : raw;
+    if (existsSync(dst) && contents.equals(readFileSync(dst))) continue;
     mkdirSync(dirname(dst), { recursive: true });
-    copyFileSync(src, dst);
+    writeFileSync(dst, contents);
     copied += 1;
   }
   console.log(
@@ -173,7 +187,9 @@ function fetchPart(part) {
     git("init", "-q");
     git("remote", "add", "origin", `https://github.com/${part.repository}.git`);
     // Checks out docs/ and the few files at the root of the repository.
-    git("sparse-checkout", "set", "docs");
+    const resources = part.resources ? ["assets", ...guideFiles.map(dirname)] : [];
+    const leaves = resources.filter((dir) => !resources.some((other) => other.startsWith(dir + sep)));
+    git("sparse-checkout", "set", "docs", ...leaves);
     // Unlike `git clone --branch`, a fetch also accepts a commit SHA.
     try {
       git("fetch", "-q", "--depth=1", "--filter=blob:none", "origin", ref);
@@ -188,7 +204,8 @@ function fetchPart(part) {
       `Docs: fetched ${part.repository} at ${ref}: commit ${git("rev-parse", "FETCH_HEAD")}, ` +
         `docs/ tree ${git("rev-parse", "FETCH_HEAD:docs")}`,
     );
-    copyPart({ ...part, source, label: `docs/ of ${part.repository}` });
+    const assets = part.resources ? join(dir, "assets") : undefined;
+    copyPart({ ...part, source, assets, label: `docs/ of ${part.repository}` });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -196,7 +213,7 @@ function fetchPart(part) {
 
 function watchPart(part) {
   let timer;
-  watch(part.source, { recursive: true }, () => {
+  const refresh = () => {
     // A save or a branch switch fires a burst of events. Copy once after it.
     clearTimeout(timer);
     timer = setTimeout(() => {
@@ -208,8 +225,13 @@ function watchPart(part) {
         console.error(`Docs: could not copy ${part.source}: ${e.message}`);
       }
     }, 100);
-  });
-  console.log(`Docs: watching ${part.source}`);
+  };
+  const files = part.assets ? [agentGuideSource, ...guideFiles.map((file) => join(dirname(part.assets), file))] : [];
+  for (const path of [part.source, part.assets, ...files]) {
+    if (!path || !existsSync(path)) continue;
+    watch(path, { recursive: statSync(path).isDirectory() }, refresh);
+    console.log(`Docs: watching ${path}`);
+  }
 }
 
 function main() {

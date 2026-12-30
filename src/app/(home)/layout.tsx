@@ -19,17 +19,23 @@
 
 import { HomeLayout } from "fumadocs-ui/layouts/home";
 import { homeOptions } from "@/lib/layout.shared";
-import { ForceDarkTheme } from "@/components/force-dark-theme";
+import { GeistSans } from "geist/font/sans";
+import { GeistMono } from "geist/font/mono";
+import { SiteFooter } from "@/components/site-footer";
 import { AnnouncementBar } from "@/components/announcement-bar";
+import "./landing.css";
+import "./features.css";
+import "./benchmark.css";
+import "./sdk.css";
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <>
+    <div className={`landing ${GeistSans.variable} ${GeistMono.variable}`}>
       <AnnouncementBar />
-      <HomeLayout {...homeOptions()} themeSwitch={{ enabled: false }}>
-        <ForceDarkTheme />
+      <HomeLayout {...homeOptions()}>
         {children}
       </HomeLayout>
-    </>
+      <SiteFooter />
+    </div>
   );
 }

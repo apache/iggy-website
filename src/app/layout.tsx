@@ -20,6 +20,7 @@
 import { RootProvider } from "fumadocs-ui/provider/next";
 import type { Metadata } from "next";
 import Script from "next/script";
+import { AnnouncementState } from "@/components/announcement-bar";
 import { Matomo } from "@/components/matomo";
 import { SITE_DESCRIPTION, SITE_URL } from "@/lib/site";
 import "./global.css";
@@ -110,13 +111,27 @@ function serializeJsonLd(data: unknown): string {
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        <AnnouncementState />
+        <link rel="describedby" type="text/plain" href="/llms.txt" />
+        <link rel="index" type="application/json" href="/llms.json" />
+      </head>
       <body className="flex min-h-screen flex-col font-sans antialiased">
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: serializeJsonLd(structuredData) }}
         />
         <RootProvider
-          search={{ options: { type: "static" as const } }}
+          search={{
+            options: { type: "static" as const },
+            links: [
+              ["Quickstart", "/docs/introduction/quickstart"],
+              ["Core concepts", "/docs/introduction/concepts"],
+              ["SDKs", "/docs/sdk/introduction"],
+              ["Server configuration", "/docs/server/configuration"],
+              ["Troubleshooting", "/docs/troubleshooting"],
+            ],
+          }}
           theme={{ defaultTheme: "dark" }}
         >
           {children}

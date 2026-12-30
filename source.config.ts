@@ -18,16 +18,28 @@
  */
 
 import {
+  applyMdxPreset,
   defineConfig,
   defineDocs,
   defineCollections,
   frontmatterSchema,
 } from "fumadocs-mdx/config";
-import { remarkMdxMermaid } from "fumadocs-core/mdx-plugins";
+import { rehypeCodeDefaultOptions, remarkMdxMermaid } from "fumadocs-core/mdx-plugins";
 import { z } from "zod";
+
+const mdxOptions = {
+  remarkPlugins: [remarkMdxMermaid],
+  rehypeCodeOptions: { ...rehypeCodeDefaultOptions, addLanguageClass: true },
+};
 
 export const docs = defineDocs({
   dir: "content/docs",
+  docs: {
+    mdxOptions: applyMdxPreset({
+      ...mdxOptions,
+      remarkImageOptions: { useImport: false },
+    }),
+  },
 });
 
 // Frozen copies of the docs of each release, served at /docs/<minor>.
@@ -118,8 +130,4 @@ export const organizations = defineCollections({
   }),
 });
 
-export default defineConfig({
-  mdxOptions: {
-    remarkPlugins: [remarkMdxMermaid],
-  },
-});
+export default defineConfig({ mdxOptions });

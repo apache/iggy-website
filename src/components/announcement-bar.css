@@ -1,0 +1,114 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+html[data-announcement-dismissed] .site-announcement {
+    display: none;
+}
+
+.site-announcement {
+    container-type: inline-size;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    padding-inline: 48px;
+    color: var(--color-fd-foreground);
+    background:
+        linear-gradient(90deg, #f9923f20, #5f87fd18, #fa5e8a1c),
+        var(--color-fd-background);
+
+    &::after {
+        content: "";
+        position: absolute;
+        inset: auto 0 0;
+        height: 2px;
+        background: linear-gradient(90deg, #f9923f, #5f87fd, #fa5e8a);
+        pointer-events: none;
+    }
+
+    & a {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        min-height: max(44px, 2.75rem);
+        font-size: 0.8125rem;
+        line-height: 1.4;
+        text-align: center;
+        text-wrap: balance;
+        padding-block: 5px;
+    }
+
+    & a > svg {
+        flex: none;
+        color: #fb8b2b;
+    }
+
+    & strong {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+        font-weight: 600;
+    }
+
+    & a:hover strong {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+    }
+
+    & button {
+        position: absolute;
+        inset-inline-end: 4px;
+        width: 44px;
+        height: 44px;
+        display: grid;
+        place-items: center;
+        border-radius: 0.5rem;
+        cursor: pointer;
+    }
+
+    & button:hover {
+        background-color: var(--color-fd-accent);
+    }
+
+    & :is(button, a):focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: -3px;
+    }
+}
+
+@container (width < 34rem) {
+    .site-announcement strong {
+        display: none;
+    }
+}
+
+/* Reserve space only while the desktop docs banner is pinned above the header. */
+@media (width >= 48rem) and (height >= 32rem) {
+    html:not([data-announcement-dismissed]) .iggy-docs:has(> .site-announcement) {
+        --fd-banner-height: max(44px, 2.75rem);
+    }
+
+    .iggy-docs > .site-announcement {
+        position: sticky;
+        top: 0;
+        z-index: 36;
+    }
+}

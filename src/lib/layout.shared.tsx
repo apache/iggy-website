@@ -21,7 +21,7 @@ import type {
   BaseLayoutProps,
   LinkItemType,
 } from "fumadocs-ui/layouts/shared";
-import Image from "next/image";
+import Link from "next/link";
 import { Logo } from "@/components/logo";
 import { GitHubStars } from "@/components/github-stars";
 import { DiscordMembers } from "@/components/discord-members";
@@ -50,7 +50,7 @@ const eventsLinkItems: LinkItemType[] = [
   {
     type: "custom",
     on: "nav",
-    children: <NavDropdown label="Events" links={eventsLinks} />,
+    children: <li><NavDropdown label="Events" links={eventsLinks} /></li>,
   },
   { type: "menu", text: "Events", on: "menu", items: eventsLinks },
 ];
@@ -59,7 +59,7 @@ const communityLinkItems: LinkItemType[] = [
   {
     type: "custom",
     on: "nav",
-    children: <NavDropdown label="Community" links={communityLinks} />,
+    children: <li><NavDropdown label="Community" links={communityLinks} /></li>,
   },
   {
     type: "menu",
@@ -86,43 +86,24 @@ const sharedLinks: BaseLayoutProps["links"] = [
   {
     type: "custom",
     on: "nav",
-    children: <ASFDropdown />,
+    children: <li><ASFDropdown /></li>,
   },
   {
     type: "custom",
     on: "menu",
     children: <ASFMobileLinks />,
   },
-  {
-    type: "custom",
-    secondary: true,
-    children: <AskAIButton />,
-  },
-  {
-    type: "custom",
-    secondary: true,
-    children: <GitHubStars />,
-  },
-  {
-    type: "custom",
-    secondary: true,
-    children: <DiscordMembers />,
-  },
+  // Fumadocs renders custom items directly inside a list on desktop and a div on mobile.
+  ...[AskAIButton, GitHubStars, DiscordMembers].flatMap<LinkItemType>((Action) => [
+    { type: "custom", secondary: true, on: "nav", children: <li className="flex"><Action /></li> },
+    { type: "custom", secondary: true, on: "menu", children: <Action /> },
+  ]),
 ];
 
 export function homeOptions(): BaseLayoutProps {
   return {
     nav: {
-      title: (
-        <Image
-          src="/img/apache-iggy-color-darkbg0.5x.png"
-          alt="Apache Iggy"
-          width={240}
-          height={80}
-          className="h-10 w-auto shrink-0 md:h-12"
-          unoptimized
-        />
-      ),
+      title: <Logo className="h-9 w-auto shrink-0 md:h-10" />,
       transparentMode: "top",
     },
     searchToggle: { enabled: false },
@@ -141,31 +122,42 @@ export function siteOptions(): BaseLayoutProps {
   };
 }
 
-export function docsOptions(): BaseLayoutProps {
+export function docsOptions() {
+  const links: LinkItemType[] = [
+    {
+      type: "menu",
+      text: "Resources",
+      items: [
+        { text: "Features", url: "/features" },
+        { text: "Blogs", url: "/blogs" },
+        { text: "Downloads", url: "/downloads" },
+        ...eventsLinks,
+        { text: "Powered By", url: "/powered-by" },
+        { text: "Community", url: "/community" },
+        ...communityLinks,
+      ],
+    },
+    {
+      type: "custom",
+      children: (
+        <div className="flex items-center gap-2">
+          <AskAIButton />
+          <GitHubStars />
+        </div>
+      ),
+    },
+  ];
+
   return {
     nav: {
-      title: <Logo className="h-9 w-auto shrink-0 md:h-11" />,
+      mode: "top" as const,
+      title: <Logo className="h-9 w-auto shrink-0 md:h-10" />,
+      children: (
+        <Link href="/docs" className="docs-home-link">
+          Docs
+        </Link>
+      ),
     },
-    githubUrl: "https://github.com/apache/iggy",
-    links: [
-      { text: "Home", url: "/" },
-      { text: "Features", url: "/features" },
-      { text: "Blogs", url: "/blogs" },
-      { text: "Downloads", url: "/downloads" },
-      ...eventsLinkItems,
-      { text: "Powered By", url: "/powered-by" },
-      ...communityLinkItems,
-      {
-        type: "custom",
-        secondary: true,
-        children: <AskAIButton />,
-      },
-      {
-        type: "custom",
-        on: "nav",
-        secondary: true,
-        children: <GitHubStars />,
-      },
-    ],
+    links,
   };
 }

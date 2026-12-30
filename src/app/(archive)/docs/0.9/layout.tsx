@@ -17,36 +17,13 @@
  * under the License.
  */
 
-import Link from "next/link";
+import { DocsLayout } from "@/components/docs/layout";
 import { source09 } from "@/lib/source";
-import { docsVersions } from "@/lib/docs-versions";
-import { DocsLayout } from "fumadocs-ui/layouts/docs";
-import { docsOptions } from "@/lib/layout.shared";
-import { SiteFooter } from "@/components/site-footer";
-import { AnnouncementBar } from "@/components/announcement-bar";
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <>
-      <AnnouncementBar sticky />
-      <DocsLayout
-        tree={source09.getPageTree()}
-        {...docsOptions()}
-        tabs={docsVersions}
-        sidebar={{
-          banner: (
-            <div key="archive-banner" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
-              Apache Iggy 0.9 docs (archived).{" "}
-              <Link href="/docs" className="font-medium text-fd-primary underline">
-                Current docs
-              </Link>
-            </div>
-          ),
-        }}
-      >
-        {children}
-      </DocsLayout>
-      <SiteFooter />
-    </>
+    <DocsLayout tree={source09.getPageTree()} archive="0.9">
+      {children}
+    </DocsLayout>
   );
 }

@@ -40,8 +40,8 @@ interface DashboardChartProps {
 
 /**
  * A live chart of one run on the benchmark dashboard, in an iframe that follows the site theme.
- * Put an ordinary Markdown link to the run under it: the Markdown copy of a page keeps this
- * component as raw MDX, and the link still works when the dashboard is down.
+ * Put a Markdown link to the run below the chart. The Markdown export retains
+ * the chart title and the link without embedding the interactive frame.
  *
  * The embed scales its text with the frame width, so a phone-width frame would draw it at 3 to
  * 6 px. Below 640 px the frame keeps that width and scrolls sideways, like the tables of a post.

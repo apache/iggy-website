@@ -20,12 +20,16 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Logo } from "@/components/logo";
+import { ChevronDown } from "lucide-react";
 
 export function MessageFlowDiagram() {
   const [step, setStep] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(false);
   const totalSteps = 7;
+
+  useEffect(() => {
+    setIsPlaying(!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }, []);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -46,8 +50,8 @@ export function MessageFlowDiagram() {
   ];
 
   return (
-    <div className="my-8 rounded-xl border border-fd-border bg-fd-card p-6">
-      <div className="flex items-center justify-between mb-6">
+    <div className="not-prose @container my-8 rounded-xl border border-fd-border bg-fd-card p-3 sm:p-6">
+      <div className="flex flex-wrap gap-2 items-center justify-between mb-6">
         <h3 className="text-lg font-semibold text-fd-foreground m-0">Message Flow</h3>
         <button
           onClick={() => setIsPlaying(!isPlaying)}
@@ -57,61 +61,32 @@ export function MessageFlowDiagram() {
         </button>
       </div>
 
-      <div className="space-y-2 mb-6">
+      <div className="space-y-2">
         {steps.map((s, i) => (
-          <div
-            key={i}
-            onClick={() => { setStep(i); setIsPlaying(false); }}
-            className={`
-              relative flex items-center gap-4 rounded-lg px-4 py-3 transition-all duration-500 cursor-pointer
-              ${i <= step
-                ? "bg-fd-primary/10 border border-fd-primary/30"
-                : "bg-fd-muted/30 border border-transparent"
-              }
-              ${i === step ? "ring-2 ring-fd-primary/50 shadow-lg shadow-fd-primary/10" : ""}
-            `}
+          <button
+            key={s.label}
+            type="button"
+            aria-pressed={i === step}
+            onClick={() => {
+              setStep(i);
+              setIsPlaying(false);
+            }}
+            className={`flex w-full items-center gap-2 @xs:gap-4 rounded-lg border px-2 @xs:px-4 py-3 text-left motion-safe:transition-colors
+              ${i <= step ? "bg-fd-primary/10 border-fd-primary/30" : "bg-fd-muted/30 border-transparent hover:bg-fd-muted"}
+              ${i === step ? "ring-2 ring-fd-primary/50" : ""}`}
           >
-            <div className={`
-              relative flex items-center justify-center w-9 h-9 rounded-lg shrink-0 transition-all duration-500
-              ${i <= step ? "bg-fd-primary text-fd-primary-foreground" : "bg-fd-muted text-fd-muted-foreground"}
-            `}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+            <span className={`hidden @xs:flex size-9 shrink-0 items-center justify-center rounded-lg ${i <= step ? "bg-fd-primary text-fd-primary-foreground" : "bg-fd-muted text-fd-muted-foreground"}`}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
                 <path d={s.icon} />
               </svg>
-              {i === step && (
-                <span className="absolute -top-1.5 -right-1.5 w-3 h-3 rounded-full bg-fd-primary animate-ping" />
-              )}
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
-                <span className={`text-sm font-mono font-bold transition-colors duration-500 ${
-                  i <= step ? "text-fd-foreground" : "text-fd-muted-foreground"
-                }`}>
-                  {i + 1}. {s.label}
-                </span>
-              </div>
-              <p className={`text-sm m-0 mt-0.5 transition-colors duration-500 ${
-                i <= step ? "text-fd-foreground/80" : "text-fd-muted-foreground/60"
-              }`}>
-                {s.desc}
-              </p>
-            </div>
-            {i < steps.length - 1 && i <= step && (
-              <div className="absolute left-[1.4rem] -bottom-2 w-px h-2 bg-fd-primary/30" />
-            )}
-          </div>
-        ))}
-      </div>
-
-      <div className="flex justify-center gap-1.5 mt-4">
-        {steps.map((_, i) => (
-          <button
-            key={i}
-            onClick={() => { setStep(i); setIsPlaying(false); }}
-            className={`w-2 h-2 rounded-full transition-all duration-300 ${
-              i === step ? "bg-fd-primary w-6" : "bg-fd-muted-foreground/30 hover:bg-fd-muted-foreground/50"
-            }`}
-          />
+            </span>
+            <span className="min-w-0 text-sm">
+              <span className="block font-mono font-semibold text-fd-foreground">
+                {i + 1}. {s.label}
+              </span>
+              <span className="mt-1 block text-fd-muted-foreground">{s.desc}</span>
+            </span>
+          </button>
         ))}
       </div>
     </div>
@@ -146,13 +121,14 @@ export function ShardDiagram() {
   ];
 
   return (
-    <div className="my-8 rounded-xl border border-fd-border bg-fd-card p-6">
+    <div className="@container my-8 rounded-xl border border-fd-border bg-fd-card p-3 sm:p-6">
       <h3 className="text-lg font-semibold text-fd-foreground m-0 mb-6">Thread-per-Core Shard Architecture</h3>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 @2xl:grid-cols-3 gap-4 mb-6">
         {shards.map((shard) => (
           <button
             key={shard.id}
+            aria-pressed={activeShard === shard.id}
             onClick={() => setActiveShard(shard.id)}
             className={`
               relative rounded-xl border-2 p-4 text-left transition-all duration-300
@@ -187,7 +163,7 @@ export function ShardDiagram() {
               ))}
             </div>
 
-            <div className="mt-3 flex gap-1.5">
+            <div className="mt-3 flex flex-wrap gap-1.5">
               {shard.partitions.map((p) => (
                 <span
                   key={p}
@@ -198,7 +174,7 @@ export function ShardDiagram() {
               ))}
             </div>
 
-            <div className="absolute -top-2 -right-2 px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-fd-secondary text-fd-secondary-foreground border border-fd-border">
+            <div className="absolute -top-2 right-2 px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-fd-secondary text-fd-secondary-foreground border border-fd-border">
               CPU {shard.id}
             </div>
           </button>
@@ -239,7 +215,7 @@ export function IoUringComparison() {
             </div>
           ))}
           <div className="rounded-md bg-red-500/10 border border-red-500/20 p-2 mt-2">
-            <span className="text-[11px] text-red-400 block">Regular files cannot be registered with epoll. Tokio uses a blocking pool for file I/O (512 threads by default, configurable).</span>
+            <span className="text-[11px] text-red-800 dark:text-red-400 block">Regular files cannot be registered with epoll. Tokio uses a blocking pool for file I/O (512 threads by default, configurable).</span>
           </div>
         </div>
       </div>
@@ -259,7 +235,7 @@ export function IoUringComparison() {
             </div>
           ))}
           <div className="rounded-md bg-emerald-500/10 border border-emerald-500/20 p-2 mt-2">
-            <span className="text-[11px] text-emerald-400 block">SQ and CQ are shared ring buffers. Batching amortizes submission and completion syscalls across operations.</span>
+            <span className="text-[11px] text-emerald-800 dark:text-emerald-400 block">SQ and CQ are shared ring buffers. Batching amortizes submission and completion syscalls across operations.</span>
           </div>
         </div>
       </div>
@@ -277,19 +253,20 @@ export function SegmentVisualization() {
   ];
 
   return (
-    <div className="my-8 rounded-xl border border-fd-border bg-fd-card p-6">
+    <div className="my-8 rounded-xl border border-fd-border bg-fd-card p-3 sm:p-6 @container">
       <h3 className="text-lg font-semibold text-fd-foreground m-0 mb-2">Partition Storage Layout</h3>
       <p className="text-xs text-fd-muted-foreground m-0 mb-5">
-        Example partition at the default 1 GiB segment size. Rotation can exceed that size by one batch; message counts depend on payload and batch sizes. Click a segment to inspect its files.
+        Example partition at the default 1 GiB segment size. Rotation can exceed that size by one batch. Message counts depend on payload and batch sizes. Select a segment to inspect its files.
       </p>
 
       <div className="space-y-3">
         {segments.map((seg, i) => (
           <button
             key={i}
+            aria-expanded={expanded === i}
             onClick={() => setExpanded(expanded === i ? null : i)}
             className={`
-              w-full text-left rounded-lg border p-4 transition-all duration-300
+              w-full text-left rounded-lg border p-3 @lg:p-4 transition-colors duration-300
               ${seg.status === "active"
                 ? "border-fd-primary/50 bg-fd-primary/5"
                 : "border-fd-border bg-fd-muted/20 hover:border-fd-muted-foreground/30"
@@ -297,9 +274,9 @@ export function SegmentVisualization() {
               ${expanded === i ? "shadow-lg" : ""}
             `}
           >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-32 h-3 rounded-full bg-fd-muted/50 overflow-hidden">
+            <div className="flex flex-col gap-2 @sm:flex-row @sm:items-center @sm:justify-between">
+              <div className="flex min-w-0 flex-col gap-2 @lg:flex-row @lg:items-center">
+                <div className="w-full @lg:w-32 h-2 rounded-full bg-fd-muted/50 overflow-hidden">
                   <div
                     className={`h-full rounded-full ${
                       seg.status === "active"
@@ -313,16 +290,16 @@ export function SegmentVisualization() {
                   <span className="text-xs font-mono font-bold text-fd-foreground block">
                     {String(seg.offset).padStart(20, "0")}
                   </span>
-                  <span className="text-[10px] text-fd-muted-foreground">
+                  <span className="text-xs text-fd-muted-foreground">
                     {seg.size} / {seg.messages}
                   </span>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center justify-between gap-2">
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                  className={`px-2 py-0.5 rounded-full text-xs font-medium ${
                     seg.status === "active"
-                      ? "bg-fd-primary/20 text-fd-primary"
+                      ? "bg-fd-primary text-fd-primary-foreground"
                       : "bg-fd-muted text-fd-muted-foreground"
                   }`}
                 >
@@ -336,28 +313,28 @@ export function SegmentVisualization() {
 
             {expanded === i && (
               <div className="mt-4 pt-3 border-t border-fd-border/50 animate-fade-in">
-                <div className="grid grid-cols-2 gap-3 mb-3">
+                <div className="grid @xs:grid-cols-2 gap-3 mb-3">
                   <div className="rounded-lg bg-fd-accent/30 p-3">
                     <div className="flex items-center gap-2 mb-1">
                       <span className="w-2 h-2 rounded bg-fd-primary/60" />
-                      <span className="text-[11px] font-mono font-bold text-fd-foreground">.log</span>
+                      <span className="text-xs font-mono font-bold text-fd-foreground">.log</span>
                     </div>
-                    <span className="text-[10px] text-fd-muted-foreground block">Message data (headers + payloads)</span>
-                    <span className="text-[10px] text-fd-muted-foreground block">batch records, 48-byte header per message</span>
+                    <span className="text-xs text-fd-muted-foreground block">Message data (headers + payloads)</span>
+                    <span className="text-xs text-fd-muted-foreground block">batch records, 48-byte header per message</span>
                   </div>
                   <div className="rounded-lg bg-fd-accent/30 p-3">
                     <div className="flex items-center gap-2 mb-1">
                       <span className="w-2 h-2 rounded bg-blue-500/60" />
-                      <span className="text-[11px] font-mono font-bold text-fd-foreground">.index</span>
+                      <span className="text-xs font-mono font-bold text-fd-foreground">.index</span>
                     </div>
-                    <span className="text-[10px] text-fd-muted-foreground block">Positional + time indexes</span>
-                    <span className="text-[10px] text-fd-muted-foreground block">Fast offset and timestamp lookups</span>
+                    <span className="text-xs text-fd-muted-foreground block">Positional + time indexes</span>
+                    <span className="text-xs text-fd-muted-foreground block">Fast offset and timestamp lookups</span>
                   </div>
                 </div>
-                <div className="flex gap-4 text-[10px] text-fd-muted-foreground">
+                <div className="flex flex-wrap gap-2 text-xs text-fd-muted-foreground">
                   <span>Offsets: <code className="text-fd-foreground">{seg.startOffset.toLocaleString()}</code> .. <code className="text-fd-foreground">{seg.endOffset.toLocaleString()}</code></span>
                   {seg.status === "sealed" && <span>Read-only segment</span>}
-                  {seg.status === "active" && <span>Active; flushed with vectored I/O</span>}
+                  {seg.status === "active" && <span>Active, flushed with vectored I/O</span>}
                 </div>
               </div>
             )}
@@ -368,12 +345,29 @@ export function SegmentVisualization() {
   );
 }
 
+function FieldBar({ fields, active }: {
+  fields: { name: string; size: number; color: string }[];
+  active?: string;
+}) {
+  return (
+    <div aria-hidden className="mb-4 flex h-3 divide-x divide-fd-card overflow-hidden rounded">
+      {fields.map(({ name, size, color }) => (
+        <div
+          key={name}
+          className="transition-opacity"
+          style={{ flex: size, backgroundColor: color, opacity: active && active !== name ? 0.3 : 1 }}
+        />
+      ))}
+    </div>
+  );
+}
+
 export function MessageHeaderDiagram() {
-  const [hoveredField, setHoveredField] = useState<string | null>(null);
+  const [active, setActive] = useState<string>();
 
   const fields = [
     { name: "checksum", bytes: "0-8", size: 8, type: "u64", desc: "xxHash3 integrity checksum", color: "#ef4444" },
-    { name: "id", bytes: "8-24", size: 16, type: "u128", desc: "Client-supplied 128-bit ID; Rust SDK generates UUIDv4 when omitted", color: "#f59e0b" },
+    { name: "id", bytes: "8-24", size: 16, type: "u128", desc: "Client-supplied 128-bit ID. The Rust SDK generates a UUIDv4 when omitted", color: "#f59e0b" },
     { name: "offset", bytes: "24-32", size: 8, type: "u64", desc: "Increasing offset within the partition", color: "#10b981" },
     { name: "timestamp", bytes: "32-40", size: 8, type: "u64", desc: "Server-assigned timestamp", color: "#3b82f6" },
     { name: "origin_ts", bytes: "40-48", size: 8, type: "u64", desc: "Client-provided timestamp", color: "#6366f1" },
@@ -382,60 +376,41 @@ export function MessageHeaderDiagram() {
     { name: "reserved", bytes: "56-64", size: 8, type: "u64", desc: "Reserved (must be 0)", color: "#6b7280" },
   ];
 
-  const totalSize = 64;
-
   return (
-    <div className="my-8 rounded-xl border border-fd-border bg-fd-card p-6">
-      <h3 className="text-lg font-semibold text-fd-foreground m-0 mb-2">Rust SDK Header (64 bytes, little-endian)</h3>
-      <p className="text-xs text-fd-muted-foreground m-0 mb-5">
+    <div className="not-prose @container my-8 rounded-xl border bg-fd-card p-3 sm:p-6">
+      <h3 className="mb-2 text-lg font-semibold text-fd-foreground">Rust SDK Header (64 bytes, little-endian)</h3>
+      <p className="mb-5 text-sm text-fd-muted-foreground">
         This is the SDK byte representation. Wire and disk batches use a 48-byte per-message frame header.
       </p>
-
-      <div className="flex rounded-lg overflow-hidden mb-4 h-10">
-        {fields.map((f) => (
-          <div
-            key={f.name}
-            onMouseEnter={() => setHoveredField(f.name)}
-            onMouseLeave={() => setHoveredField(null)}
-            className="relative flex items-center justify-center transition-all duration-200 cursor-default border-r border-fd-card last:border-r-0"
-            style={{
-              width: `${(f.size / totalSize) * 100}%`,
-              backgroundColor: hoveredField === f.name ? f.color : `${f.color}66`,
-              opacity: hoveredField && hoveredField !== f.name ? 0.4 : 1,
-            }}
-          >
-            <span className="text-[9px] font-mono font-bold text-white truncate px-1">
-              {f.name}
-            </span>
-          </div>
-        ))}
-      </div>
-
-      <div className="flex mb-4 text-[8px] font-mono text-fd-muted-foreground">
-        {fields.map((f) => (
-          <div key={f.name} style={{ width: `${(f.size / totalSize) * 100}%` }} className="text-center">
-            {f.bytes}
-          </div>
-        ))}
-      </div>
-
-      {hoveredField && (
-        <div className="rounded-lg bg-fd-accent/50 p-3 animate-fade-in">
-          {(() => {
-            const f = fields.find((x) => x.name === hoveredField)!;
-            return (
-              <div className="flex items-center gap-3">
-                <div className="w-3 h-3 rounded" style={{ backgroundColor: f.color }} />
-                <div>
-                  <span className="text-xs font-mono font-bold text-fd-foreground">{f.name}</span>
-                  <span className="text-xs text-fd-muted-foreground ml-2">({f.type}, {f.size} bytes)</span>
-                  <p className="text-xs text-fd-muted-foreground m-0 mt-0.5">{f.desc}</p>
+      <FieldBar fields={fields} active={active} />
+      <div className="grid items-start gap-2 @lg:grid-cols-2">
+        {fields.map((field) => {
+          const open = active === field.name;
+          return (
+            <div key={field.name} className="rounded-lg border">
+              <button
+                type="button"
+                aria-expanded={open}
+                className="flex min-h-11 w-full items-center gap-[8px] rounded-lg px-[10px] py-2 text-left hover:bg-fd-accent aria-expanded:bg-fd-accent"
+                onClick={() => setActive(open ? undefined : field.name)}
+              >
+                <span className="size-[10px] shrink-0 rounded-sm" style={{ backgroundColor: field.color }} />
+                <span className="flex flex-1 flex-wrap items-center justify-between gap-x-2 font-mono">
+                  <span className="text-sm font-medium text-fd-foreground">{field.name}</span>
+                  <span className="text-xs text-fd-muted-foreground">Bytes {field.bytes}</span>
+                </span>
+                <ChevronDown aria-hidden className={`size-[16px] shrink-0 ${open ? "rotate-180" : ""}`} />
+              </button>
+              {open && (
+                <div className="p-3 text-sm">
+                  <span className="font-mono text-xs text-fd-muted-foreground">{field.type}, {field.size} bytes</span>
+                  <p>{field.desc}</p>
                 </div>
-              </div>
-            );
-          })()}
-        </div>
-      )}
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -462,16 +437,16 @@ export function BenchmarkChart() {
           <div key={i}>
             <div className="flex items-center justify-between mb-1">
               <span className="text-[11px] font-mono text-fd-muted-foreground">{m.label}</span>
-              <span className="text-[11px] font-bold text-emerald-400">-{m.improvement}</span>
+              <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-400">-{m.improvement}</span>
             </div>
             <div className="flex gap-1.5">
               <div className="flex-1 h-5 rounded bg-fd-muted/50 relative overflow-hidden">
                 <div className="h-full rounded bg-red-500/40 bench-bar" style={{ width: `${m.tokio}%` }} />
-                <span className="absolute inset-0 flex items-center justify-center text-[9px] font-mono text-fd-muted-foreground">tokio</span>
+                <span className="absolute inset-0 flex items-center justify-center text-[11px] font-mono text-fd-foreground">tokio</span>
               </div>
               <div className="flex-1 h-5 rounded bg-fd-muted/50 relative overflow-hidden">
-                <div className="h-full rounded bg-fd-primary/60 bench-bar" style={{ width: `${m.tpc}%` }} />
-                <span className="absolute inset-0 flex items-center justify-center text-[9px] font-mono text-fd-foreground">thread-per-core</span>
+                <div className="h-full rounded bg-fd-primary/45 bench-bar" style={{ width: `${m.tpc}%` }} />
+                <span className="absolute inset-0 flex items-center justify-center text-[11px] font-mono text-fd-foreground">thread-per-core</span>
               </div>
             </div>
           </div>
@@ -482,56 +457,37 @@ export function BenchmarkChart() {
 }
 
 export function NamespacePacking() {
-  const bitGroups = [
-    { label: "zero for partitions (12 bits)", bits: 12, color: undefined, range: "63..52" },
-    { label: "stream", bits: 20, color: "#f59e0b88", range: "51..32", sub: "20 bits" },
-    { label: "topic", bits: 12, color: "#3b82f688", range: "31..20", sub: "12 bits" },
-    { label: "partition", bits: 20, color: "#10b98188", range: "19..0", sub: "20 bits" },
-  ];
-
-  const limits = [
-    { label: "Max Streams", value: "1,048,576", color: "#f59e0b" },
-    { label: "Max Topics", value: "4,096", color: "#3b82f6" },
-    { label: "Max Partitions", value: "1,000,000", color: "#10b981" },
+  const fields = [
+    { name: "Zero for partitions", size: 12, color: "#78859c", range: "63..52" },
+    { name: "Stream", size: 20, color: "#f59e0b", range: "51..32", limit: "1,048,576" },
+    { name: "Topic", size: 12, color: "#3b82f6", range: "31..20", limit: "4,096" },
+    { name: "Partition", size: 20, color: "#10b981", range: "19..0", limit: "1,000,000" },
   ];
 
   return (
-    <div className="my-8 rounded-xl border border-fd-border bg-fd-card p-6">
-      <h3 className="text-lg font-semibold text-fd-foreground m-0 mb-2">IggyNamespace Bit Packing (u64)</h3>
-      <p className="text-xs text-fd-muted-foreground m-0 mb-5">
+    <div className="not-prose @container my-8 rounded-xl border bg-fd-card p-3 sm:p-6">
+      <h3 className="mb-2 text-lg font-semibold text-fd-foreground">Iggy<wbr />Namespace Bit Packing (u64)</h3>
+      <p className="mb-5 text-sm text-fd-muted-foreground">
         Stream, topic, and partition IDs are packed into a single u64 for efficient hashing and shard routing. Bit 63 is reserved for the separate metadata consensus group.
       </p>
-
-      <div className="flex rounded-lg overflow-hidden h-12 mb-3">
-        {bitGroups.map((g, i) => (
-          <div
-            key={i}
-            className={`flex items-center justify-center ${i < bitGroups.length - 1 ? "border-r border-fd-card" : ""} ${!g.color ? "bg-fd-muted/30" : ""}`}
-            style={{ width: `${(g.bits / 64) * 100}%`, ...(g.color ? { backgroundColor: g.color } : {}) }}
-          >
-            <div className="text-center">
-              <span className={`text-[10px] font-mono ${g.color ? "font-bold text-white" : "text-fd-muted-foreground"} block`}>{g.label}</span>
-              {g.sub && <span className="text-[8px] font-mono text-white/70">{g.sub}</span>}
-            </div>
+      <FieldBar fields={fields} />
+      <dl className="grid gap-2 @lg:grid-cols-2">
+        {fields.map((field) => (
+          <div key={field.name} className="rounded-lg border p-3 text-sm">
+            <dt className="flex flex-wrap items-center justify-between gap-x-2">
+              <span className="flex items-center gap-2 font-medium text-fd-foreground">
+                <span className="size-[10px] shrink-0 rounded-sm" style={{ backgroundColor: field.color }} />
+                {field.name}
+              </span>
+              <span className="font-mono text-xs text-fd-muted-foreground">Bits {field.range}</span>
+            </dt>
+            <dd className="mt-1 flex flex-wrap justify-between gap-x-2 text-fd-muted-foreground">
+              <span>{field.size} bits</span>
+              {field.limit && <span>Max {field.limit}</span>}
+            </dd>
           </div>
         ))}
-      </div>
-
-      <div className="flex text-[8px] font-mono text-fd-muted-foreground mb-4">
-        {bitGroups.map((g, i) => (
-          <div key={i} style={{ width: `${(g.bits / 64) * 100}%` }} className="text-center">{g.range}</div>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-3 gap-3">
-        {limits.map((item) => (
-          <div key={item.label} className="rounded-lg bg-fd-muted/30 p-3 text-center">
-            <div className="w-2 h-2 rounded-full mx-auto mb-1" style={{ backgroundColor: item.color }} />
-            <span className="text-xs font-mono font-bold text-fd-foreground block">{item.value}</span>
-            <span className="text-[10px] text-fd-muted-foreground">{item.label}</span>
-          </div>
-        ))}
-      </div>
+      </dl>
     </div>
   );
 }
@@ -582,18 +538,19 @@ export function StreamHierarchy() {
     [0, 1, 2].map((p) => {
       const pKey = `partition-${topicKey}-${p}`;
       return (
-        <div key={pKey} className="ml-8 mt-1.5">
+        <div key={pKey} className="@lg:ml-8 mt-1.5">
           <button
+            aria-expanded={!!expanded[pKey]}
             onClick={() => toggle(pKey)}
-            className="flex items-center gap-2 w-full rounded-md px-3 py-2 text-left transition-colors hover:bg-[#10b981]/10 border border-transparent hover:border-[#10b981]/20"
+            className="flex items-center gap-2 w-full rounded-md @xs:px-3 py-2 text-left transition-colors hover:bg-[#10b981]/10 border border-transparent hover:border-[#10b981]/20"
           >
             <Chevron open={!!expanded[pKey]} />
             <span className="w-2 h-2 rounded-full bg-[#10b981] shrink-0" />
-            <span className="text-xs font-mono font-medium text-fd-foreground">Partition {p}</span>
-            <span className="text-[10px] text-fd-muted-foreground ml-auto">append-only log</span>
+            <span className="text-sm font-mono font-medium text-fd-foreground">Partition {p}</span>
+            <span className="ml-auto hidden text-xs text-fd-muted-foreground @lg:block">append-only log</span>
           </button>
           {expanded[pKey] && (
-            <div className="ml-10 mt-1.5 flex flex-wrap gap-1.5">
+            <div className="@lg:ml-10 mt-1.5 flex flex-wrap gap-1.5">
               <SegmentBadge label="seg-0 (sealed)" />
               <SegmentBadge label="seg-1 (sealed)" />
               <SegmentBadge label={`seg-2 (active)`} active />
@@ -609,18 +566,19 @@ export function StreamHierarchy() {
   ];
 
   return (
-    <div className="my-8 rounded-xl border border-fd-border bg-fd-card p-6">
+    <div className="not-prose @container my-8 rounded-xl border border-fd-border bg-fd-card p-3 sm:p-6">
       <h3 className="text-lg font-semibold text-fd-foreground m-0 mb-5">Stream Hierarchy</h3>
 
-      <div className="rounded-xl border-2 border-fd-primary/40 bg-fd-primary/5 p-4">
+      <div className="rounded-xl border-2 border-fd-primary/40 bg-fd-primary/5 p-2 @lg:p-4">
         <button
+          aria-expanded={expanded.stream}
           onClick={() => toggle("stream")}
           className="flex items-center gap-2 w-full text-left"
         >
           <Chevron open={expanded.stream} />
           <span className="w-3 h-3 rounded bg-fd-primary shrink-0" />
           <span className="text-sm font-mono font-bold text-fd-foreground">Stream: orders</span>
-          <span className="text-[10px] text-fd-muted-foreground ml-auto">ID: 0</span>
+          <span className="ml-auto hidden text-xs text-fd-muted-foreground @lg:block">ID: 0</span>
         </button>
 
         {expanded.stream && (
@@ -628,16 +586,17 @@ export function StreamHierarchy() {
             {topics.map((topic) => (
               <div
                 key={topic.key}
-                className="ml-4 rounded-lg border border-[#3b82f6]/30 bg-[#3b82f6]/5 p-3"
+                className="@lg:ml-4 rounded-lg border border-[#3b82f6]/30 bg-[#3b82f6]/5 p-3"
               >
                 <button
+                  aria-expanded={!!expanded[`topic-${topic.key}`]}
                   onClick={() => toggle(`topic-${topic.key}`)}
                   className="flex items-center gap-2 w-full text-left"
                 >
                   <Chevron open={!!expanded[`topic-${topic.key}`]} />
                   <span className="w-2.5 h-2.5 rounded bg-[#3b82f6] shrink-0" />
-                  <span className="text-xs font-mono font-bold text-fd-foreground">Topic: {topic.name}</span>
-                  <span className="text-[10px] text-fd-muted-foreground ml-auto">{topic.partitionCount} partitions / {topic.messageRate}</span>
+                  <span className="text-sm font-mono font-bold text-fd-foreground">Topic: {topic.name}</span>
+                  <span className="ml-auto hidden text-xs text-fd-muted-foreground @lg:block">{topic.partitionCount} partitions / {topic.messageRate}</span>
                 </button>
 
                 {expanded[`topic-${topic.key}`] && (
@@ -651,7 +610,7 @@ export function StreamHierarchy() {
         )}
       </div>
 
-      <div className="mt-4 flex items-center gap-4 text-[11px] text-fd-muted-foreground">
+      <div className="mt-4 flex flex-wrap items-center gap-3 text-xs text-fd-muted-foreground">
         <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-fd-primary" /> Stream</span>
         <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-[#3b82f6]" /> Topic</span>
         <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#10b981]" /> Partition</span>
@@ -662,85 +621,58 @@ export function StreamHierarchy() {
 }
 
 export function AppendOnlyLogViz() {
-  const [offsets, setOffsets] = useState([0, 1, 2, 3, 4, 5]);
-  const [consumerOffset, setConsumerOffset] = useState(2);
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setOffsets((prev) => {
-        const next = prev[prev.length - 1] + 1;
-        const updated = [...prev, next];
-        return updated.length > 12 ? updated.slice(1) : updated;
-      });
-    }, 2500);
-    return () => clearInterval(timer);
-  }, []);
+  const [last, setLast] = useState(5);
+  const [consumer, setConsumer] = useState(2);
+  const first = Math.max(0, last - 11);
 
   return (
-    <div className="my-8 rounded-xl border border-fd-border bg-fd-card p-6">
-      <h3 className="text-lg font-semibold text-fd-foreground m-0 mb-2">Append-Only Log</h3>
-      <p className="text-xs text-fd-muted-foreground m-0 mb-5">
-        Messages are appended sequentially. Consumers track their position independently via offsets.
-      </p>
-
-      <div className="relative">
-        <div className="flex items-end gap-1 overflow-hidden pb-8 pt-6">
-          {offsets.map((offset, i) => {
-            const isLast = i === offsets.length - 1;
-            const isAtConsumer = offset === consumerOffset;
-            return (
-              <button
-                key={offset}
-                onClick={() => setConsumerOffset(offset)}
-                className={`
-                  relative flex-shrink-0 w-14 h-16 rounded-md border flex flex-col items-center justify-center transition-all duration-500
-                  ${isLast
-                    ? "border-fd-primary/60 bg-fd-primary/15 shadow-lg shadow-fd-primary/20 animate-pulse"
-                    : isAtConsumer
-                      ? "border-emerald-500/60 bg-emerald-500/10"
-                      : offset < consumerOffset
-                        ? "border-fd-border/50 bg-fd-muted/20 opacity-50"
-                        : "border-fd-border bg-fd-muted/30"
-                  }
-                `}
-              >
-                <span className="text-[10px] font-mono text-fd-muted-foreground">msg</span>
-                <span className="text-sm font-mono font-bold text-fd-foreground">{offset}</span>
-              </button>
-            );
-          })}
-
-          <div className="flex-shrink-0 w-14 h-16 rounded-md border-2 border-dashed border-fd-primary/40 flex flex-col items-center justify-center">
-            <span className="relative flex h-3 w-3">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-fd-primary opacity-75" />
-              <span className="relative inline-flex rounded-full h-3 w-3 bg-fd-primary" />
-            </span>
-            <span className="text-[9px] font-mono text-fd-primary mt-1">write</span>
-          </div>
-        </div>
-
-        <div className="absolute bottom-0 left-0 right-0 flex gap-1 px-0">
-          {offsets.map((offset) => {
-            const isAtConsumer = offset === consumerOffset;
-            return (
-              <div key={offset} className="flex-shrink-0 w-14 flex flex-col items-center">
-                {isAtConsumer && (
-                  <>
-                    <svg width="12" height="8" viewBox="0 0 12 8" className="text-emerald-500">
-                      <path d="M6 0L12 8H0z" fill="currentColor" />
-                    </svg>
-                    <span className="text-[9px] font-mono font-bold text-emerald-500">consumer</span>
-                  </>
-                )}
-              </div>
-            );
-          })}
+    <div className="not-prose my-8 rounded-xl border bg-fd-card p-4 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-lg font-semibold">Append-only log</h3>
+        <div className="flex flex-wrap items-center gap-3 text-sm font-medium">
+          <button
+            type="button"
+            onClick={() => {
+              setLast(5);
+              setConsumer(2);
+            }}
+            className="text-fd-muted-foreground hover:text-fd-foreground"
+          >
+            Reset
+          </button>
+          <button
+            type="button"
+            onClick={() => setLast((offset) => offset + 1)}
+            className="rounded-lg border bg-fd-secondary px-3 py-1.5 hover:bg-fd-accent"
+          >
+            Append message
+          </button>
         </div>
       </div>
-
-      <p className="text-[11px] text-fd-muted-foreground m-0 mt-4">
-        Click any message block to move the consumer pointer. New messages appear from the right.
+      <p className="mt-3 text-sm text-fd-muted-foreground">
+        Select a message to move the consumer. Appending a message leaves the consumer at its current offset.
       </p>
+      <div className="my-5 grid grid-cols-[repeat(auto-fit,minmax(3.75rem,1fr))] gap-2">
+        {Array.from({ length: last - first + 1 }, (_, index) => {
+          const offset = first + index;
+          return (
+            <button
+              type="button"
+              key={offset}
+              aria-pressed={consumer === offset}
+              onClick={() => setConsumer(offset)}
+              className="flex flex-col items-center rounded-lg border py-2 font-mono hover:bg-fd-accent aria-pressed:border-fd-primary aria-pressed:bg-fd-primary/10 aria-pressed:text-fd-primary"
+            >
+              <span className="text-xs">msg</span>
+              <span className="font-semibold">{offset}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex flex-wrap justify-between gap-2 font-mono text-sm" role="status">
+        <span className="text-fd-primary">Consumer offset {consumer}</span>
+        <span>Last offset {last}</span>
+      </div>
     </div>
   );
 }
@@ -758,13 +690,13 @@ export function ConsumerGroupViz() {
     consumers.find((c) => c.partitions.includes(p))!;
 
   return (
-    <div className="my-8 rounded-xl border border-fd-border bg-fd-card p-6">
+    <div className="@container my-8 rounded-xl border border-fd-border bg-fd-card p-3 sm:p-6">
       <h3 className="text-lg font-semibold text-fd-foreground m-0 mb-2">Consumer Group</h3>
       <p className="text-xs text-fd-muted-foreground m-0 mb-6">
         Within this group, each partition has at most one member permitted to poll it. Joins and leaves trigger rebalancing; pending handoffs can temporarily pause polling.
       </p>
 
-      <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-6 items-center">
+      <div className="grid grid-cols-1 @2xl:grid-cols-[1fr_auto_1fr] gap-6 items-center">
         <div className="space-y-3">
           <span className="text-[11px] font-mono text-fd-muted-foreground uppercase tracking-wider">Consumers</span>
           {consumers.map((c) => (
@@ -787,7 +719,7 @@ export function ConsumerGroupViz() {
           ))}
         </div>
 
-        <div className="hidden md:flex flex-col items-center gap-1">
+        <div className="hidden @2xl:flex flex-col items-center gap-1">
           {[0, 1, 2, 3, 4, 5].map((i) => {
             const consumer = consumers[i % 3];
             return (
@@ -803,7 +735,7 @@ export function ConsumerGroupViz() {
 
         <div className="space-y-3">
           <span className="text-[11px] font-mono text-fd-muted-foreground uppercase tracking-wider">Partitions</span>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(6rem,1fr))] gap-2">
             {allPartitions.map((p) => {
               const consumer = getConsumerForPartition(p);
               return (
@@ -937,7 +869,7 @@ export function ConnectorPipeline() {
         <Arrow />
 
         <div className="flex-1 w-full rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4">
-          <span className="text-xs font-semibold text-emerald-400 block mb-1">Connector runtime</span>
+          <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-400 block mb-1">Connector runtime</span>
           <span className="text-[10px] text-fd-muted-foreground block mb-2">Source plugin: poll()</span>
           <div className="rounded bg-fd-muted/30 px-2 py-1">
             <span className="text-[10px] text-fd-muted-foreground">Runtime transforms: </span>
@@ -971,7 +903,7 @@ export function ConnectorPipeline() {
         <Arrow />
 
         <div className="flex-1 w-full rounded-lg border border-blue-500/30 bg-blue-500/5 p-4">
-          <span className="text-xs font-semibold text-blue-400 block mb-1">Connector runtime</span>
+          <span className="text-xs font-semibold text-blue-800 dark:text-blue-400 block mb-1">Connector runtime</span>
           <span className="text-[10px] text-fd-muted-foreground block mb-2">Poll and decode from Iggy</span>
           <div className="rounded bg-fd-muted/30 px-2 py-1">
             <span className="text-[10px] text-fd-muted-foreground">Runtime transforms: </span>
@@ -1044,24 +976,24 @@ export function WhyIggy() {
   ];
 
   return (
-    <div className="my-8 rounded-xl border border-fd-border bg-fd-card p-6">
+    <div className="not-prose my-8 rounded-xl border border-fd-border bg-fd-card p-4 sm:p-6">
       <h3 className="text-lg font-semibold text-fd-foreground m-0 mb-2">Why Iggy?</h3>
-      <p className="text-xs text-fd-muted-foreground m-0 mb-5">How Iggy compares to traditional message streaming platforms</p>
+      <p className="text-sm text-fd-muted-foreground m-0 mb-5">How Iggy compares to traditional message streaming platforms</p>
 
-      <div className="space-y-2">
+      <div className="space-y-2 text-sm leading-normal">
         <div className="grid grid-cols-2 sm:grid-cols-[100px_1fr_1fr] md:grid-cols-[120px_1fr_1fr] gap-2 mb-1">
-          <span className="hidden sm:block text-[10px] font-semibold text-fd-muted-foreground" />
-          <span className="text-[10px] font-semibold text-fd-muted-foreground text-center">Traditional</span>
-          <span className="text-[10px] font-semibold text-fd-primary text-center">Iggy</span>
+          <span className="hidden sm:block font-semibold text-fd-muted-foreground" />
+          <span className="font-semibold text-fd-muted-foreground text-center">Traditional</span>
+          <span className="font-semibold text-fd-primary text-center">Iggy</span>
         </div>
         {comparisons.map((c) => (
           <div key={c.label} className="grid grid-cols-2 sm:grid-cols-[100px_1fr_1fr] md:grid-cols-[120px_1fr_1fr] gap-2 items-center">
-            <span className="col-span-2 sm:col-span-1 text-[11px] font-semibold text-fd-foreground">{c.label}</span>
-            <div className="rounded-md bg-fd-muted/30 px-3 py-2 text-center">
-              <span className="text-[10px] text-fd-muted-foreground">{c.traditional}</span>
+            <span className="col-span-2 sm:col-span-1 font-semibold text-fd-foreground">{c.label}</span>
+            <div className="flex h-full items-center rounded-md bg-fd-muted/30 p-3">
+              <span className="text-fd-muted-foreground">{c.traditional}</span>
             </div>
-            <div className="rounded-md border px-3 py-2 text-center" style={{ borderColor: `${c.iggyColor}40`, backgroundColor: `${c.iggyColor}08` }}>
-              <span className="text-[10px] text-fd-foreground">{c.iggy}</span>
+            <div className="flex h-full items-center rounded-md border p-3" style={{ borderColor: `${c.iggyColor}40`, backgroundColor: `${c.iggyColor}08` }}>
+              <span className="text-fd-foreground">{c.iggy}</span>
             </div>
           </div>
         ))}
@@ -1101,164 +1033,6 @@ export function QuickStartSnippet() {
         {["Rust", "Python", "Java", "Go", "Node.js", "C#", "C++", "PHP"].map((l) => (
           <span key={l} className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-fd-muted/50 text-fd-muted-foreground">{l}</span>
         ))}
-      </div>
-    </div>
-  );
-}
-
-export function DocsHero() {
-  const stats = [
-    { stat: "Sub-ms latency", accent: "Tail latency under 1ms at P99" },
-    { stat: "Millions msgs/sec", accent: "Multi GB/s throughput on a single node" },
-    { stat: "Batched disk I/O", accent: "io_uring + vectored writes on Linux" },
-  ];
-
-  const sources = [
-    { name: "PostgreSQL", color: "#336791" },
-    { name: "Elasticsearch", color: "#00bfb3" },
-    { name: "Random", color: "#6b7280" },
-  ];
-
-  const sinks = [
-    { name: "PostgreSQL", color: "#336791" },
-    { name: "MongoDB", color: "#47a248" },
-    { name: "Elasticsearch", color: "#00bfb3" },
-    { name: "Iceberg", color: "#4a90d9" },
-    { name: "Quickwit", color: "#a855f7" },
-  ];
-
-  const links = [
-    { title: "Getting Started", href: "/docs/introduction/quickstart", desc: "Run the server and send your first message", icon: "M13 10V3L4 14h7v7l9-11h-7z" },
-    { title: "Architecture", href: "/docs/introduction/architecture", desc: "Thread-per-core, io_uring, partition ownership", icon: "M4 5a1 1 0 011-1h14a1 1 0 011 1v2a1 1 0 01-1 1H5a1 1 0 01-1-1V5zm0 8a1 1 0 011-1h6a1 1 0 011 1v2a1 1 0 01-1 1H5a1 1 0 01-1-1v-2zm10 0a1 1 0 011-1h4a1 1 0 011 1v2a1 1 0 01-1 1h-4a1 1 0 01-1-1v-2z" },
-    { title: "Connectors", href: "/docs/connectors/introduction", desc: "Source & sink plugins for data integration", icon: "M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" },
-    { title: "SDKs", href: "/docs/sdk/introduction", desc: "Rust, Python, Java, Go, Node.js, C#, C++, PHP", icon: "M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" },
-    { title: "Server Config", href: "/docs/server/configuration", desc: "Tune performance, storage, and security", icon: "M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" },
-    { title: "CLI & Web UI", href: "/docs/cli/start", desc: "Manage streams, topics, users from terminal or browser", icon: "M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" },
-  ];
-
-  return (
-    <div className="relative my-8 rounded-2xl border border-fd-primary/20 bg-gradient-to-br from-fd-card via-fd-card to-fd-primary/5 p-8 overflow-hidden">
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,var(--color-fd-primary)_0%,transparent_60%)] opacity-[0.07]" />
-      <div className="absolute top-0 right-0 w-64 h-64 bg-fd-primary/5 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2" />
-
-      <div className="relative">
-        <div className="flex flex-col items-center text-center mb-8">
-          <Logo className="mb-5" />
-          <h2 className="text-2xl md:text-3xl font-bold text-fd-foreground m-0 mb-2">
-            <span className="text-fd-primary">Hyper-Efficient</span> Message Streaming
-          </h2>
-          <h2 className="text-2xl md:text-3xl font-bold text-fd-foreground m-0 mb-3">
-            at <span className="text-fd-primary">Laser Speed</span>
-          </h2>
-          <p className="text-sm md:text-base text-fd-muted-foreground max-w-2xl m-0 mb-1">
-            High-performance, persistent message streaming platform written in Rust, capable of processing millions of messages per second with ultra-low latency.
-          </p>
-          <p className="text-xs text-fd-muted-foreground/60 m-0 italic">
-            Named after the Italian Greyhound - small yet extremely fast
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-          {stats.map((item) => (
-            <div key={item.stat} className="relative rounded-xl border border-fd-primary/20 bg-fd-card/80 backdrop-blur p-5 text-center group hover:border-fd-primary/40 transition-colors">
-              <div className="absolute inset-0 rounded-xl bg-fd-primary/5 opacity-0 group-hover:opacity-100 transition-opacity" />
-              <div className="relative">
-                <div className="w-2 h-2 rounded-full bg-fd-primary mx-auto mb-3 shadow-[0_0_8px_var(--color-fd-primary)]" />
-                <span className="text-base font-bold text-fd-foreground block">{item.stat}</span>
-                <span className="text-xs text-fd-muted-foreground mt-1 block">{item.accent}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-8">
-          {links.map((link) => (
-            <a key={link.title} href={link.href} className="group rounded-xl border border-fd-border bg-fd-card/60 backdrop-blur p-4 no-underline transition-all hover:border-fd-primary/40 hover:shadow-lg hover:shadow-fd-primary/5">
-              <div className="flex items-center gap-2 mb-1">
-                <svg width="16" height="16" viewBox="0 0 24 24" className="text-fd-muted-foreground group-hover:text-fd-primary transition-colors shrink-0" fill="none" strokeWidth="1.5" stroke="currentColor">
-                  <path d={link.icon} strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span className="text-sm font-semibold text-fd-foreground group-hover:text-fd-primary transition-colors">{link.title}</span>
-              </div>
-              <span className="text-xs text-fd-muted-foreground">{link.desc}</span>
-            </a>
-          ))}
-        </div>
-
-        <div className="rounded-xl border border-fd-border bg-fd-card/60 backdrop-blur p-5">
-          <div className="flex items-center gap-2 mb-4">
-            <div className="w-2 h-2 rounded-full bg-fd-primary shard-pulse" />
-            <a href="/docs/connectors/introduction" className="text-sm font-semibold text-fd-foreground no-underline hover:text-fd-primary transition-colors">Connectors: Data Integration Pipeline</a>
-          </div>
-
-          <div className="flex flex-col md:flex-row items-stretch gap-3">
-            <div className="flex-1 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3">
-              <a href="/docs/connectors/introduction" className="text-xs font-semibold text-emerald-400 block mb-2 no-underline hover:underline">Sources</a>
-              <div className="flex flex-wrap gap-1.5">
-                {sources.map((s) => (
-                  <span key={s.name} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-fd-muted/50 text-fd-foreground">
-                    <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: s.color }} />
-                    {s.name}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-center px-2">
-              <svg width="32" height="16" viewBox="0 0 32 16" className="text-fd-primary hidden md:block">
-                <path d="M0 8h24l-5-5M24 8l-5 5" stroke="currentColor" strokeWidth="1.5" fill="none" />
-              </svg>
-              <svg width="16" height="24" viewBox="0 0 16 24" className="text-fd-primary md:hidden">
-                <path d="M8 0v18l-5-5M8 18l5-5" stroke="currentColor" strokeWidth="1.5" fill="none" />
-              </svg>
-            </div>
-
-            <a href="/docs/introduction/architecture" className="flex-1 rounded-lg border-2 border-fd-primary/30 bg-fd-primary/5 p-3 text-center no-underline group hover:border-fd-primary/50 transition-colors">
-              <span className="text-sm font-bold text-fd-primary block">Iggy Server</span>
-              <span className="text-[10px] text-fd-muted-foreground block mt-1">Thread-per-core + io_uring (Linux)</span>
-              <div className="flex justify-center gap-1 mt-2">
-                {["TCP", "QUIC", "WS", "HTTP"].map((p) => (
-                  <span key={p} className="px-1.5 py-0.5 rounded text-[8px] font-mono font-bold bg-fd-primary/15 text-fd-primary">{p}</span>
-                ))}
-              </div>
-            </a>
-
-            <div className="flex items-center justify-center px-2">
-              <svg width="32" height="16" viewBox="0 0 32 16" className="text-fd-primary hidden md:block">
-                <path d="M0 8h24l-5-5M24 8l-5 5" stroke="currentColor" strokeWidth="1.5" fill="none" />
-              </svg>
-              <svg width="16" height="24" viewBox="0 0 16 24" className="text-fd-primary md:hidden">
-                <path d="M8 0v18l-5-5M8 18l5-5" stroke="currentColor" strokeWidth="1.5" fill="none" />
-              </svg>
-            </div>
-
-            <div className="flex-1 rounded-lg border border-blue-500/20 bg-blue-500/5 p-3">
-              <a href="/docs/connectors/introduction" className="text-xs font-semibold text-blue-400 block mb-2 no-underline hover:underline">Sinks</a>
-              <div className="flex flex-wrap gap-1.5">
-                {sinks.map((s) => (
-                  <span key={s.name} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-fd-muted/50 text-fd-foreground">
-                    <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: s.color }} />
-                    {s.name}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 sm:flex sm:justify-center sm:gap-5 mt-4 pt-3 border-t border-fd-border/50">
-            {[
-              { label: "MCP Server", href: "/docs/ai/mcp", sub: "40+ LLM tools" },
-              { label: "Web UI", href: "/docs/web_ui/start", sub: "Dashboard" },
-              { label: "CLI", href: "/docs/cli/start", sub: "Terminal" },
-              { label: "8 SDKs", href: "/docs/sdk/introduction", sub: "Client libraries" },
-            ].map((t) => (
-              <a key={t.label} href={t.href} className="text-center no-underline group">
-                <span className="text-[10px] font-semibold text-fd-foreground group-hover:text-fd-primary transition-colors block">{t.label}</span>
-                <span className="text-[8px] text-fd-muted-foreground">{t.sub}</span>
-              </a>
-            ))}
-          </div>
-        </div>
       </div>
     </div>
   );

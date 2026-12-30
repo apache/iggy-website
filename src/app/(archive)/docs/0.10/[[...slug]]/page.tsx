@@ -23,7 +23,7 @@ import {
   DocsDescription,
   DocsPage,
   DocsTitle,
-} from "fumadocs-ui/layouts/docs/page";
+} from "fumadocs-ui/layouts/notebook/page";
 import { notFound } from "next/navigation";
 import { getArchiveMDXComponents } from "@/components/archive-0.10/mdx-components";
 import { ArchiveNotice } from "@/components/archive-0.10/archive-notice";

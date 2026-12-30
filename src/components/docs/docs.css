@@ -1,0 +1,390 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+body:has(.iggy-docs) {
+    --color-fd-background: #fafbfd;
+    --color-fd-foreground: #151b26;
+    --color-fd-card: #ffffff;
+    --color-fd-muted: #e9e9ed;
+    --color-fd-muted-foreground: #596478;
+    --color-fd-border: #dfe3eb;
+    --color-fd-accent: #ecf0f6;
+    --color-fd-popover: #ffffff;
+    --color-fd-secondary: #f1f4f9;
+    --color-fd-primary: #b83e08;
+    --color-fd-primary-foreground: #fff;
+    --color-fd-ring: var(--color-fd-primary);
+    --color-fd-card-foreground: var(--color-fd-foreground);
+    --color-fd-accent-foreground: var(--color-fd-foreground);
+    --color-fd-popover-foreground: var(--color-fd-foreground);
+    --color-fd-secondary-foreground: var(--color-fd-foreground);
+    --docs-copy: #374256;
+}
+
+.dark body:has(.iggy-docs) {
+    --color-fd-background: #090f19;
+    --color-fd-foreground: #f5f7fc;
+    --color-fd-card: #101824;
+    --color-fd-muted: #202b3c;
+    --color-fd-muted-foreground: #a2aec2;
+    --color-fd-border: #243042;
+    --color-fd-accent: #1f2c40;
+    --color-fd-popover: #141d2a;
+    --color-fd-secondary: #172231;
+    --color-fd-primary: #ff9248;
+    --color-fd-primary-foreground: #160c06;
+    --docs-copy: #cdd6e5;
+}
+
+.iggy-docs {
+    --font-mono: var(--font-geist-mono);
+    --font-sans: var(--font-geist-sans);
+    font-family: var(--font-sans);
+}
+
+.iggy-docs :where(a, button, input):focus-visible {
+    outline: 2px solid var(--color-fd-primary);
+    outline-offset: 3px;
+}
+
+.iggy-docs button {
+    cursor: pointer;
+}
+
+.iggy-docs #nd-notebook-layout {
+    --fd-header-height: 4.25rem;
+    --fd-layout-width: 98rem;
+}
+
+.iggy-docs #nd-subnav {
+    z-index: 35;
+    height: var(--fd-header-height);
+    box-shadow: 0 1px var(--color-fd-border);
+}
+
+.iggy-docs [data-header-body] {
+    height: 100%;
+    border: 0;
+    gap: 1.25rem;
+
+    & > div {
+        min-width: max-content;
+    }
+
+    & > div:first-child > a {
+        flex-shrink: 0;
+    }
+}
+
+.docs-home-link {
+    display: flex;
+    align-items: center;
+    font-weight: 550;
+    font-size: 1.0625rem;
+    letter-spacing: -0.02em;
+}
+
+.docs-home-link::before {
+    content: "";
+    width: 1px;
+    height: 1.5rem;
+    transform: rotate(20deg);
+    background-color: var(--color-fd-border);
+    margin-inline: 1.125rem;
+}
+
+.iggy-docs [data-search-full] {
+    height: 2.5rem;
+    border-radius: 0.6rem;
+    padding-inline: 0.875rem 0.5rem;
+    gap: 0.65rem;
+}
+
+.iggy-docs [data-search-full] kbd {
+    font-size: 0.75rem;
+    line-height: 1.7;
+}
+
+.iggy-docs #nd-subnav [aria-controls="nd-sidebar"] {
+    border: none;
+    background: transparent;
+}
+
+.iggy-docs #nd-subnav :is([aria-controls="nd-sidebar"], [data-search], [aria-controls="nd-sidebar-mobile"]):hover {
+    color: var(--color-fd-foreground);
+    background-color: var(--color-fd-accent);
+}
+
+.iggy-docs #nd-sidebar {
+    border-right: 1px solid var(--color-fd-border);
+    background-color: color-mix(in srgb, var(--color-fd-background) 70%, var(--color-fd-card));
+}
+
+.iggy-docs :is(#nd-sidebar, #nd-sidebar-mobile) {
+    font-size: 0.9rem;
+    color: var(--docs-copy);
+
+    & > div:first-child {
+        padding: 1.375rem 1.25rem 0.5rem;
+    }
+
+    & button[aria-haspopup="dialog"] {
+        padding: 0.625rem 0.75rem;
+        background-color: var(--color-fd-card);
+    }
+
+    & button[aria-haspopup="dialog"]:hover {
+        background-color: var(--color-fd-accent);
+    }
+
+    & [data-radix-scroll-area-viewport] {
+        padding-inline: 1.25rem;
+    }
+
+    & [data-radix-scroll-area-viewport] :is(button, a) {
+        gap: 0.7rem;
+        color: inherit;
+        border-radius: 0.45rem;
+        line-height: 1.4;
+    }
+
+    & [data-radix-scroll-area-viewport] svg {
+        stroke-width: 1.75;
+        color: var(--color-fd-muted-foreground);
+    }
+
+    & [data-radix-scroll-area-viewport] [data-icon] {
+        width: 0.875rem;
+    }
+
+    & [data-radix-scroll-area-viewport] p {
+        font: 550 0.7rem/1.5 var(--font-mono);
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+        color: var(--color-fd-muted-foreground);
+    }
+
+    & [data-radix-scroll-area-viewport] p:first-of-type {
+        margin-top: 0.25rem;
+    }
+
+    & [data-radix-scroll-area-viewport] [data-active="true"] {
+        font-weight: 550;
+        color: var(--color-fd-primary);
+    }
+
+    & [data-active="true"] svg {
+        color: inherit;
+    }
+}
+
+@media (width < 64rem) {
+    .iggy-docs [data-search-full] {
+        width: min(36vw, 20rem);
+    }
+}
+
+@media (width < 48rem) {
+    .iggy-docs #nd-notebook-layout {
+        --fd-header-height: 3.75rem;
+    }
+
+    .iggy-docs [data-header-body] {
+        gap: 0.5rem;
+    }
+
+    .docs-home-link::before {
+        margin-inline: 0.75rem;
+    }
+}
+
+.iggy-docs #nd-page:not(.docs-home) {
+    container-type: inline-size;
+    padding: clamp(1.25rem, 3.5vw, 3rem);
+    width: 100%;
+    margin-inline: auto;
+    max-width: 62rem;
+
+    & > h1 {
+        font-size: clamp(1.9rem, 4.7cqw, 2.75rem);
+        font-weight: 630;
+        letter-spacing: -0.045em;
+        line-height: 1.15;
+        text-wrap: balance;
+        overflow-wrap: anywhere;
+    }
+
+    & > h1 + p {
+        margin-bottom: 0.5rem;
+        line-height: 1.55;
+    }
+}
+
+.iggy-docs #nd-page[data-full="true"]:not(.docs-home) {
+    max-width: none;
+}
+
+.docs-article-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    color: var(--color-fd-muted-foreground);
+    font-size: 0.875rem;
+    margin-bottom: 0.625rem;
+
+    & a:hover {
+        color: var(--color-fd-foreground);
+    }
+}
+
+.docs-actions {
+    border-radius: 0.625rem;
+    border: 1px solid var(--color-fd-border);
+    background-color: var(--color-fd-card);
+    padding: 2px;
+}
+
+.docs-release {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    margin-bottom: 0.875rem;
+    color: var(--color-fd-muted-foreground);
+    font-size: 0.875rem;
+    line-height: 1.6;
+
+    & svg {
+        flex-shrink: 0;
+    }
+
+    & a {
+        font-weight: 500;
+        color: var(--color-fd-primary);
+    }
+
+    & a:hover {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+    }
+}
+
+.iggy-docs #nd-page .prose {
+    color: var(--docs-copy);
+    overflow-wrap: anywhere;
+    line-height: 1.8;
+
+    & > :is(h2,h3,h4) {
+        letter-spacing: -0.025em;
+        text-wrap: pretty;
+    }
+
+    & > h2 {
+        font-weight: 620;
+        font-size: clamp(1.4rem, 2vw, 1.75rem);
+    }
+
+    & :is(h2,h3,h4,h5,h6)[id] {
+        scroll-margin-top: calc(var(--fd-docs-row-3) + 1.5rem);
+    }
+
+    & :where(p,li,td) a:not(.not-prose *) {
+        color: var(--color-fd-primary);
+        text-underline-offset: 0.2em;
+        text-decoration-color: color-mix(in srgb, currentColor 50%, transparent);
+    }
+
+    & :where(p,li,td) a:hover {
+        text-decoration-color: currentColor;
+    }
+
+    & figure.shiki {
+        border-radius: 0.75rem;
+    }
+
+    & pre, & code {
+        font-family: var(--font-mono);
+    }
+
+    & pre {
+        font-size: 0.875rem;
+        line-height: 1.7;
+    }
+
+    & table {
+        font-size: 0.925rem;
+        overflow-wrap: normal;
+    }
+
+    & td, & th {
+        vertical-align: top;
+        line-height: 1.65;
+    }
+
+    & :is(td, th) code {
+        overflow-wrap: break-word;
+    }
+
+    & .shiki > div:has(figcaption) {
+        background: var(--color-fd-secondary);
+        font: 500 0.8125rem var(--font-mono);
+    }
+
+    & th {
+        background-color: var(--color-fd-secondary);
+        font-weight: 580;
+    }
+}
+
+.iggy-docs #toc-title {
+    font-weight: 550;
+    color: var(--color-fd-foreground);
+}
+
+.iggy-docs #nd-toc {
+    padding-top: 3.5rem;
+}
+
+@media (width < 40rem) {
+    .docs-article-toolbar nav > div > :not(:last-child) {
+        display: none;
+    }
+
+    .iggy-docs #nd-page:not(.docs-home) {
+        gap: 0.875rem;
+
+        & > h1 + p {
+            font-size: 1.0625rem;
+        }
+    }
+}
+
+.iggy-docs footer p {
+    color: var(--color-fd-muted-foreground);
+}
+
+.dark .iggy-docs .shiki code span[style] {
+    color: oklch(from var(--shiki-dark) max(l, 0.64) c h);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .iggy-docs :is(.shard-pulse, .ring-glow, .bench-bar, .animate-pulse, .animate-ping) {
+        animation: none;
+    }
+}

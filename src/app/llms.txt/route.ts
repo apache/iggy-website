@@ -29,33 +29,25 @@ const INTRO = `# Apache Iggy
 
 > ${SITE_DESCRIPTION}
 
-Apache Iggy is a message streaming server, not a hosted service: there is no
-API on this domain to call. This site carries the documentation, blog and
-community pages. The source, releases and issue tracker live at
-https://github.com/apache/iggy.
+These docs describe ${DOCS_VERSIONS}. Check the deployed server and SDK versions before choosing an example. This site hosts documentation. Connect clients to your own Iggy server.
 
-These docs describe ${DOCS_VERSIONS}.
+## Start here
 
-Every docs page is also available as Markdown: replace the trailing slash in its
-URL with \`.md\`, for example ${absoluteFileUrl("/docs/introduction/getting-started.md")}. Each docs section
-is also available as one file, listed under "Docs by section" below. All the docs
-pages in one file are at ${absoluteFileUrl("/llms-full.txt")}, which is large.
-
-## When to use this site
-
-- Running or configuring the server, including storage, networking and clustering: ${absoluteUrl("/docs/server/introduction")} and ${absoluteUrl("/docs/clustering/vsr")}
-- Writing a producer or consumer in a given language: ${absoluteUrl("/docs/sdk/introduction")}
-- Talking to the server directly over QUIC, TCP or HTTP: ${absoluteUrl("/docs/binary-protocol")}
-- Moving data in or out of Iggy without writing code: ${absoluteUrl("/docs/connectors/introduction")}
-- Command line and web administration: ${absoluteUrl("/docs/cli/start")} and ${absoluteUrl("/docs/web_ui/start")}
-- Downloading a release: ${absoluteUrl("/downloads")}
-- Contributing, or reaching the project's mailing lists and Discord: ${absoluteUrl("/community")}
+- [Welcome](${absoluteFileUrl("/docs.md")}) covers architecture, features, use cases, optional connectors and benchmarks.
+- [Quickstart](${absoluteFileUrl("/docs/introduction/quickstart.md")}) starts the server and sends and receives a message.
+- [MCP server](${absoluteFileUrl("/docs/ai/mcp.md")}) explains how to connect agent tools to Iggy over stdio or HTTP.
+- [Agent event logs](${absoluteFileUrl("/docs/ai/agent-event-log.md")}) covers replay, recovery and auditing.
+- [OpenAPI specification](${absoluteFileUrl("/openapi.json")}) describes the server HTTP API.
+- [Binary protocol](${absoluteFileUrl("/docs/binary-protocol.md")}) covers TCP, QUIC and WebSocket.
+- [JSON index](${absoluteFileUrl("/llms.json")}) lists Markdown sizes, sections, headings, canonical pages and source files.
+- [All current docs](${absoluteFileUrl("/llms-full.txt")}) combines every page. For smaller contexts, use a section or individual page below.
+- [Releases](${absoluteUrl("/downloads")}), [community](${absoluteUrl("/community")}) and [source](https://github.com/apache/iggy).
 
 ## Writing Iggy clients
 
-- Use the high-level producer and consumer API for anything beyond a first example. It handles consumer groups, offsets, batching and reconnection: ${absoluteUrl("/docs/sdk/rust/high-level-sdk")}
-- The server and each SDK have their own version numbers. Check that the SDK version you install matches the server: ${absoluteUrl("/docs/sdk/introduction")}
-- Some connection string keys differ between transports, and an unknown key is an error. Check the key for each transport before reusing a connection string: ${absoluteUrl("/docs/sdk/connection-strings")}
+- Use the high-level producer and consumer API for anything beyond a first example. It handles consumer groups, offsets, batching and reconnection: ${absoluteFileUrl("/docs/sdk/rust/high-level-sdk.md")}
+- The server and each SDK have their own version numbers. Check that the SDK version you install matches the server: ${absoluteFileUrl("/docs/sdk/introduction.md")}
+- Some connection string keys differ between transports, and an unknown key is an error. Check the key for each transport before reusing a connection string: ${absoluteFileUrl("/docs/sdk/connection-strings.md")}
 - By default a client retries a failed connection forever, and only logs the retries if tracing is set up. For scripts that should fail fast, set \`reconnection_retries=0\` in the connection string (\`reconnection_max_retries=0\` for QUIC).
 
 ## Running, tuning and benchmarking the server
@@ -79,16 +71,13 @@ export function GET(): Response {
     .slice(0, 10)
     .map(({ post, href, date }) => {
       const day = date.toISOString().slice(0, 10);
-      return `- [${post.title}](${absoluteUrl(href)}): ${day}`;
+      return `- [${post.title}](${absoluteFileUrl(href + ".md")}): ${day}`;
     })
     .join("\n");
 
-  // The helper emits site-relative links; llms.txt consumers want absolute ones.
-  const docsIndex = llms(source)
-    .index()
-    .replace(/\]\((\/[^)\s]*)\)/g, (_match, path: string) => `](${absoluteUrl(path)})`)
-    // One H1 per file: the helper's top-level heading becomes a section.
-    .replace(/^# /gm, "## ");
+  const docsIndex = llms(source, {
+    renderUrl: (page) => page.external ? page.url : absoluteFileUrl(`${page.url}.md`),
+  }).index().replace(/^# /, "## ");
 
   // Sizes help a reader pick a file that fits their context.
   const sections = docsSections()
@@ -103,7 +92,7 @@ export function GET(): Response {
     INTRO,
     `## Docs by section\n\nEach file joins every page in one docs section.\n\n${sections}\n`,
     docsIndex,
-    `## Blog\n\nThe ten most recent posts. The full list is at ${absoluteUrl("/blogs")}. Each post is also available as Markdown: replace the trailing slash in its URL with \`.md\`.\n\n${posts}\n`,
+    `## Blog\n\nThe ten most recent posts are listed below. See the [blog](${absoluteUrl("/blogs")}) for older posts.\n\n${posts}\n`,
   ].join("\n");
 
   return new Response(body, {

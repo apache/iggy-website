@@ -1,0 +1,121 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+.docs-screenshot {
+    position: relative;
+    display: block;
+
+    & img {
+        display: block;
+        margin: 0 auto;
+        width: auto;
+        height: auto;
+        max-height: 75vh;
+    }
+
+    & > svg {
+        position: absolute;
+        right: 0.75rem;
+        top: 0.75rem;
+        padding: 0.5rem;
+        width: 2rem;
+        height: 2rem;
+        border: 1px solid var(--color-fd-border);
+        border-radius: 0.5rem;
+        background: var(--color-fd-card);
+        color: var(--color-fd-foreground);
+    }
+
+    &:hover > svg {
+        color: var(--color-fd-primary);
+    }
+}
+
+.docs-gallery-view {
+    display: grid;
+    grid-template-columns: minmax(10rem, 21%) minmax(0, 1fr);
+    gap: 1rem;
+    align-items: center;
+    border-radius: 0.8rem;
+    border: 1px solid var(--color-fd-border);
+    background-color: var(--color-fd-card);
+    padding: 1rem;
+}
+
+.docs-gallery-options {
+    display: grid;
+    gap: 0.25rem;
+
+    & button {
+        min-height: 2.75rem;
+        padding: 0.5rem 0.875rem;
+        border-radius: 0.5rem;
+        text-align: left;
+        font-size: 0.9375rem;
+        font-weight: 500;
+        color: var(--docs-copy);
+    }
+
+    & button:hover {
+        background: var(--color-fd-accent);
+    }
+
+    & button[aria-pressed=true] {
+        color: var(--color-fd-primary);
+        background: color-mix(in srgb, var(--color-fd-primary) 10%, transparent);
+    }
+}
+
+.docs-gallery-preview {
+    display: grid;
+    align-items: center;
+    border-radius: 0.625rem;
+    background: var(--color-fd-background);
+    height: clamp(24rem, 48cqw, 36rem);
+
+    & .docs-screenshot, & picture, & img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        min-height: 0;
+        max-height: none;
+        object-fit: contain;
+    }
+}
+
+@container (width < 44rem) {
+    .docs-gallery-view {
+        grid-template-columns: 1fr;
+        padding: 0.75rem;
+    }
+
+    .docs-gallery-options {
+        grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+
+        & button {
+            padding: 0.5rem;
+            font-size: 0.8125rem;
+            text-align: center;
+        }
+    }
+
+    .docs-gallery-preview {
+        height: min(91cqw, 24rem);
+    }
+}
