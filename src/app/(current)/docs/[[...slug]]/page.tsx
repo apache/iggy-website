@@ -17,19 +17,21 @@
  * under the License.
  */
 
+import { DocsCodeBlock } from "@/components/docs/code-block";
+import { DocsImage } from "@/components/docs/docs-images";
 import { source } from "@/lib/source";
 import {
   DocsBody,
   DocsDescription,
   DocsPage,
   DocsTitle,
-  MarkdownCopyButton,
-} from "fumadocs-ui/layouts/docs/page";
-import { buttonVariants } from "fumadocs-ui/components/ui/button";
-import { FileCode, FileText } from "lucide-react";
+  PageBreadcrumb,
+} from "fumadocs-ui/layouts/notebook/page";
+import { ChevronRight } from "lucide-react";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getMDXComponents } from "@/mdx-components";
-import { docsSourceUrl } from "@/lib/docs-source.mjs";
+import { DocsActions, markdownUrl } from "@/components/docs/page-actions";
 import { UpcomingNotice } from "@/components/upcoming-notice";
 import type { Metadata } from "next";
 import { createRelativeLink } from "fumadocs-ui/mdx";
@@ -45,11 +47,15 @@ export default async function Page(props: {
   const MDX = page.data.body;
   const tree = source.getPageTree();
   const neighbours = PageTree.findNeighbour(tree, page.url);
+  const home = page.url === "/docs";
 
   return (
     <DocsPage
       toc={page.data.toc}
-      full={page.data.full}
+      full={home || page.data.full}
+      className={home ? "docs-home" : "docs-article"}
+      breadcrumb={{ enabled: false }}
+      tableOfContentPopover={{ enabled: !home && page.data.toc.length > 0 }}
       footer={{
         items: {
           previous: withChapter(tree, neighbours.previous),
@@ -57,46 +63,27 @@ export default async function Page(props: {
         },
       }}
     >
-      <UpcomingNotice />
-      <div className="flex items-start gap-3">
-        <DocsTitle className="flex-1">{page.data.title}</DocsTitle>
-        {/* Tool-neutral actions only: any AI tool can use the copied text or the Markdown URL. */}
-        <div className="flex shrink-0 items-center gap-0.5 pt-1">
-          <MarkdownCopyButton
-            markdownUrl={markdownUrl(page.url)}
-            title="Copy page as Markdown"
-            aria-label="Copy page as Markdown"
-            className={pageActionClass}
-          >
-            <ActionTip>Copy page as Markdown</ActionTip>
-          </MarkdownCopyButton>
-          <a
-            href={markdownUrl(page.url)}
-            title="View page as Markdown"
-            aria-label="View page as Markdown"
-            className={pageActionClass}
-          >
-            <FileText />
-            <ActionTip>View page as Markdown</ActionTip>
-          </a>
-          <a
-            href={docsSourceUrl(page.path)}
-            target="_blank"
-            rel="noreferrer noopener"
-            title="View page source on GitHub"
-            aria-label="View page source on GitHub"
-            className={pageActionClass}
-          >
-            <FileCode />
-            <ActionTip>View page source on GitHub</ActionTip>
-          </a>
-        </div>
-      </div>
-      <DocsDescription>{page.data.description}</DocsDescription>
+      {!home && (
+        <>
+          <div className="docs-article-toolbar">
+            <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5">
+              <Link href="/docs">Docs</Link>
+              <ChevronRight className="size-3.5 shrink-0" />
+              <PageBreadcrumb includePage className="min-w-0" />
+            </nav>
+            <DocsActions url={page.url} path={page.path} />
+          </div>
+          <DocsTitle>{page.data.title}</DocsTitle>
+          <DocsDescription>{page.data.description}</DocsDescription>
+          <UpcomingNotice />
+        </>
+      )}
       <DocsBody>
         <MDX
           components={getMDXComponents({
             a: createRelativeLink(source, page),
+            pre: DocsCodeBlock,
+            img: DocsImage,
           })}
         />
       </DocsBody>
@@ -131,30 +118,6 @@ export async function generateMetadata(props: {
       types: { "text/markdown": markdownUrl(page.url) },
     },
   };
-}
-
-// Small icon buttons beside the page title. Also applied to fumadocs'
-// MarkdownCopyButton, overriding its text-button styling.
-const pageActionClass = buttonVariants({
-  color: "ghost",
-  size: "icon-sm",
-  className:
-    "group relative size-8 justify-center border-0 bg-transparent p-0 text-fd-muted-foreground [&_svg]:size-4 [&_svg]:text-fd-muted-foreground",
-});
-
-// A label shown under an icon button on hover and keyboard focus. It is also
-// the button's text for screen readers.
-function ActionTip({ children }: { children: React.ReactNode }) {
-  return (
-    <span className="pointer-events-none absolute end-0 top-full z-10 mt-1 whitespace-nowrap rounded-md border bg-fd-popover px-2 py-1 text-xs font-normal text-fd-popover-foreground opacity-0 shadow-md transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-      {children}
-    </span>
-  );
-}
-
-// The Markdown copy of a docs page, written by scripts/generate-docs-markdown.mjs.
-function markdownUrl(url: string) {
-  return `${url}.md`;
 }
 
 // Several chapters have pages with identical titles ("Introduction",

@@ -12,6 +12,8 @@ tsconfig.tsbuildinfo
 
 # Fetched from apache/iggy and apache/iggy-connectors by scripts/fetch-docs.mjs
 /content/docs/
+/public/img/docs/
+/public/openapi.json
 
 # Build-time generated
 src/github-stars.json

@@ -107,7 +107,7 @@ header#nd-nav nav > ul {
 }
 
 header#nd-nav nav > ul > li > a,
-header#nd-nav nav > ul > div > button {
+header#nd-nav nav > ul > li > div > button {
     padding-inline: 0.5rem;
 }
 

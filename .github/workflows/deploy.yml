@@ -33,6 +33,7 @@ jobs:
     outputs:
       iggy_commit: ${{ steps.state.outputs.iggy_commit }}
       iggy_tree: ${{ steps.state.outputs.iggy_tree }}
+      iggy_resources: ${{ steps.state.outputs.iggy_resources }}
       connectors_commit: ${{ steps.state.outputs.connectors_commit }}
       connectors_tree: ${{ steps.state.outputs.connectors_tree }}
       date: ${{ steps.state.outputs.date }}
@@ -56,6 +57,10 @@ jobs:
           done
           iggy_commit=$(git -C "$RUNNER_TEMP/iggy" rev-parse HEAD)
           iggy_tree=$(git -C "$RUNNER_TEMP/iggy" rev-parse HEAD:docs)
+          iggy_resources=$(git -C "$RUNNER_TEMP/iggy" ls-tree HEAD -- assets core/server/docs \
+            core/server/README.md core/server/openapi.json \
+            foreign/java/external-processors/iggy-connector-flink/iggy-connector-library/README.md \
+            | sha256sum | cut -d' ' -f1)
           connectors_commit=$(git -C "$RUNNER_TEMP/iggy-connectors" rev-parse HEAD)
           connectors_tree=$(git -C "$RUNNER_TEMP/iggy-connectors" rev-parse HEAD:docs)
           today=$(date -u +%F)
@@ -74,11 +79,13 @@ jobs:
 
           echo "website:         $(field website) -> $WEBSITE"
           echo "iggy_tree:       $(field iggy_tree) -> $iggy_tree"
+          echo "iggy_resources: $(field iggy_resources) -> $iggy_resources"
           echo "connectors_tree: $(field connectors_tree) -> $connectors_tree"
           echo "date:            $(field date) -> $today"
           if [ "$EVENT" != workflow_dispatch ] \
             && [ "$(field website)" = "$WEBSITE" ] \
             && [ "$(field iggy_tree)" = "$iggy_tree" ] \
+            && [ "$(field iggy_resources)" = "$iggy_resources" ] \
             && [ "$(field connectors_tree)" = "$connectors_tree" ] \
             && [ "$(field date)" = "$today" ]; then
             build=false
@@ -89,11 +96,12 @@ jobs:
           {
             echo "iggy_commit=$iggy_commit"
             echo "iggy_tree=$iggy_tree"
+            echo "iggy_resources=$iggy_resources"
             echo "connectors_commit=$connectors_commit"
             echo "connectors_tree=$connectors_tree"
             echo "date=$today"
             echo "build=$build"
-            echo "failure_key=deploy-failed-$WEBSITE-$iggy_tree-$connectors_tree-$today"
+            echo "failure_key=deploy-failed-$WEBSITE-$iggy_tree-$iggy_resources-$connectors_tree-$today"
           } >> "$GITHUB_OUTPUT"
 
       # A build that fails for a broken page fails again on each run. The first
@@ -159,6 +167,7 @@ jobs:
           WEBSITE: ${{ github.sha }}
           IGGY_COMMIT: ${{ needs.check.outputs.iggy_commit }}
           IGGY_TREE: ${{ needs.check.outputs.iggy_tree }}
+          IGGY_RESOURCES: ${{ needs.check.outputs.iggy_resources }}
           CONNECTORS_COMMIT: ${{ needs.check.outputs.connectors_commit }}
           CONNECTORS_TREE: ${{ needs.check.outputs.connectors_tree }}
           DATE: ${{ needs.check.outputs.date }}
@@ -167,6 +176,7 @@ jobs:
           cp .htaccess ./out/.htaccess
           jq -n --arg website "$WEBSITE" \
             --arg iggy_commit "$IGGY_COMMIT" --arg iggy_tree "$IGGY_TREE" \
+            --arg iggy_resources "$IGGY_RESOURCES" \
             --arg connectors_commit "$CONNECTORS_COMMIT" --arg connectors_tree "$CONNECTORS_TREE" \
             --arg date "$DATE" '$ARGS.named' > ./out/docs-source.json
           cat ./out/docs-source.json

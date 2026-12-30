@@ -17,25 +17,13 @@
  * under the License.
  */
 
+import { DocsLayout } from "@/components/docs/layout";
 import { source } from "@/lib/source";
-import { docsVersions } from "@/lib/docs-versions";
-import { DocsLayout } from "fumadocs-ui/layouts/docs";
-import { docsOptions } from "@/lib/layout.shared";
-import { SiteFooter } from "@/components/site-footer";
-import { AnnouncementBar } from "@/components/announcement-bar";
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <>
-      <AnnouncementBar sticky />
-      <DocsLayout
-        tree={source.getPageTree()}
-        {...docsOptions()}
-        tabs={docsVersions}
-      >
-        {children}
-      </DocsLayout>
-      <SiteFooter />
-    </>
+    <DocsLayout tree={source.getPageTree()}>
+      {children}
+    </DocsLayout>
   );
 }

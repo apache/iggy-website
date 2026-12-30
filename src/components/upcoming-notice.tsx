@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import { GitBranch } from "lucide-react";
 import Link from "next/link";
 import { docsVersions } from "@/lib/docs-versions";
 
@@ -26,13 +27,12 @@ const lastRelease = docsVersions[1];
 /** Shown on every /docs page, because /docs follows master of both docs repositories. */
 export function UpcomingNotice() {
   return (
-    <div className="mb-6 rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm text-fd-foreground">
-      These docs describe the upcoming release. They follow the master branches of
-      apache/iggy and apache/iggy-connectors. For the last release, read the{" "}
-      <Link href={lastRelease.url} className="font-medium text-fd-primary underline">
-        {lastRelease.title} docs
-      </Link>
-      , or select a version at the top of the sidebar.
+    <div className="docs-release">
+      <GitBranch size={16} aria-hidden />
+      <span>
+        These docs cover the upcoming release.{" "}
+        <Link href={lastRelease.url}>View the {lastRelease.title} docs</Link>
+      </span>
     </div>
   );
 }

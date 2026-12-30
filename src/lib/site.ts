@@ -24,7 +24,7 @@ export const SITE_URL = "https://iggy.apache.org";
 
 /** Short description reused across metadata, structured data and llms.txt. */
 export const SITE_DESCRIPTION =
-  "Apache Iggy is a persistent message streaming platform written in Rust, supporting QUIC, TCP and HTTP transport protocols, capable of processing millions of messages per second.";
+  "Apache Iggy is a persistent message streaming platform written in Rust, capable of processing millions of messages per second at ultra-low latency.";
 
 /**
  * What content/docs describes, used by llms.txt, llms-full.txt and the Markdown

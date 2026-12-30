@@ -22,10 +22,8 @@
  * route, so an agent can fetch `/docs/server/security.md` instead of parsing
  * the rendered page.
  *
- * The site is a static export served by ASF infrastructure, so it cannot do
- * Accept-header content negotiation; a sibling file is the version of this that
- * needs no server. Output goes to public/, is gitignored, and is rebuilt from
- * content/docs and content/blog on every build.
+ * Static Markdown files support direct links on every host. Apache can also
+ * serve the same files at the page URL when a client requests Markdown.
  *
  * Site-relative links become absolute, since a copied page loses the site it
  * came from, and diagram components become the text in diagram-text.mjs.
@@ -77,9 +75,20 @@ function splitFrontmatter(raw) {
   return { meta, body: raw.slice(end + 4).replace(/^\n+/, "") };
 }
 
-/** Replace diagram components with their text, and make site links absolute.
- *  Code fences are left alone. */
-function transformBody(source, body) {
+// Fragments need the original page even in a combined section file.
+// Prefer Markdown for whole pages, including pages linked from diagrams.
+function absoluteLinks(text, pageUrl, copies) {
+  return text.replace(/\]\(((?:\/|#|https:\/\/iggy\.apache\.org\/)[^\s)]*)\)/g, (_, href) => {
+    const url = new URL(href, pageUrl);
+    const markdown = url.pathname.replace(/\/$/, "") + ".md";
+    if (url.origin === SITE_URL && copies.has(markdown)) {
+      url.pathname = url.hash ? markdown.slice(0, -3) + "/" : markdown;
+    }
+    return `](${url.href})`;
+  });
+}
+
+function transformBody(source, body, pageUrl, copies) {
   let inFence = false;
   return body
     .split("\n")
@@ -89,7 +98,10 @@ function transformBody(source, body) {
         return line;
       }
       if (inFence) return line;
-      const component = /^\s*<([A-Z][A-Za-z0-9]*)\s*\/>\s*$/.exec(line);
+      if (/^\s*<div className=|^\s*<\/div>\s*$/.test(line)) return "";
+      const chart = /^<DashboardChart .*?title="([^"]+)".*\/>$/.exec(line);
+      if (chart) return `**${chart[1]}**`;
+      const component = /^\s*<([A-Z][A-Za-z0-9]*)\b[^>]*\/>\s*$/.exec(line);
       if (component) {
         const text = DIAGRAM_TEXT[component[1]];
         if (!text) {
@@ -97,14 +109,14 @@ function transformBody(source, body) {
             `${source}: <${component[1]} /> has no text version. Add one to scripts/diagram-text.mjs.`,
           );
         }
-        return text;
+        return absoluteLinks(text, pageUrl, copies);
       }
-      return line.replace(/\]\(\//g, `](${SITE_URL}/`);
+      return absoluteLinks(line, pageUrl, copies);
     })
     .join("\n");
 }
 
-function render(source, raw, pageUrl) {
+function render(source, raw, pageUrl, copies) {
   const { meta, body } = splitFrontmatter(raw);
   const isDocs = source.startsWith(CONTENT);
   const head = [
@@ -115,8 +127,7 @@ function render(source, raw, pageUrl) {
     `Source: ${isDocs ? docsSourceUrl(relative(CONTENT, source)) : `${REPO_BLOB}/${source}`}`,
     ...(isDocs ? [`Docs version: ${DOCS_VERSIONS}`] : []),
   ].join("\n\n");
-  // The rest of the body keeps its MDX as authored.
-  return `${head}\n\n${transformBody(source, body).trimEnd()}\n`;
+  return `${head}\n\n${transformBody(source, body, pageUrl, copies).trimEnd()}\n`;
 }
 
 /** content/blog/release-0.8.0.mdx dated 2026-04-22 -> public/blogs/2026/04/22/release-0.8.0.md.
@@ -150,24 +161,19 @@ function main() {
   }
   rmSync(join(PUBLIC, "docs.md"), { force: true });
 
-  for (const source of sources) {
-    const target = outputPath(source);
-    const url = `${SITE_URL}/${target.replace(/^public\//, "").replace(/\.md$/, "")}/`;
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, render(source, readFileSync(source, "utf8"), url));
-  }
-
-  let posts = 0;
+  const entries = sources.map((source) => ({ source, target: outputPath(source) }));
   for (const source of walk(BLOG).sort()) {
-    const raw = readFileSync(source, "utf8");
-    const { meta } = splitFrontmatter(raw);
+    const { meta } = splitFrontmatter(readFileSync(source, "utf8"));
     if (meta.draft === "true" || !meta.date) continue;
-    const target = blogOutputPath(source, meta);
-    const url = `${SITE_URL}/${target.replace(/^public\//, "").replace(/\.md$/, "")}/`;
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, render(source, raw, url));
-    posts += 1;
+    entries.push({ source, target: blogOutputPath(source, meta) });
   }
+  const copies = new Set(entries.map(({ target }) => target.slice(PUBLIC.length)));
+  for (const { source, target } of entries) {
+    const url = SITE_URL + target.slice(PUBLIC.length).replace(/\.md$/, "/");
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, render(source, readFileSync(source, "utf8"), url, copies));
+  }
+  const posts = entries.length - sources.length;
   console.log(`Generated ${sources.length} Markdown copies of docs pages and ${posts} of blog posts.`);
 }
 

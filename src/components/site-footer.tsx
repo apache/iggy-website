@@ -22,7 +22,12 @@ import Link from "next/link";
 const footerSections = [
   {
     title: "Docs",
-    links: [{ text: "Documentation", url: "/docs" }],
+    links: [
+      { text: "Documentation", url: "/docs" },
+      { text: "Markdown index", url: "/llms.txt" },
+      { text: "Full documentation", url: "/llms-full.txt" },
+      { text: "OpenAPI", url: "/openapi.json" },
+    ],
   },
   {
     title: "Community",
@@ -32,6 +37,8 @@ const footerSections = [
       { text: "Mailing Lists", url: "/community/mailing-lists" },
       { text: "Discord", url: "https://discord.gg/apache-iggy" },
       { text: "LinkedIn", url: "https://www.linkedin.com/company/apache-iggy/" },
+      { text: "X", url: "https://x.com/ApacheIggy" },
+      { text: "Bluesky", url: "https://bsky.app/profile/apache-iggy.bsky.social" },
     ],
   },
   {
@@ -85,17 +92,19 @@ export function SiteFooter() {
               <ul className="space-y-2.5 text-sm">
                 {section.links.map((link) => {
                   const external = isExternal(link.url);
+                  const Anchor = external || /\.(txt|json)$/.test(link.url) ? "a" : Link;
 
                   return (
                     <li key={link.url}>
-                      <Link
+                      <Anchor
                         href={link.url}
+                        {...(Anchor === Link && { prefetch: false })}
                         target={external ? "_blank" : undefined}
                         rel={external ? "noopener noreferrer" : undefined}
                         className="text-fd-muted-foreground transition-colors hover:text-fd-foreground"
                       >
                         {link.text}
-                      </Link>
+                      </Anchor>
                     </li>
                   );
                 })}
@@ -103,7 +112,7 @@ export function SiteFooter() {
             </div>
           ))}
         </div>
-        <div className="mt-12 border-t border-fd-border pt-8 text-xs leading-relaxed text-fd-muted-foreground/70">
+        <div className="mt-12 border-t border-fd-border pt-8 text-xs leading-relaxed text-fd-muted-foreground">
           <p className="mt-4">
             Copyright &copy; {new Date().getFullYear()} The Apache Software
             Foundation, Licensed under the Apache License, Version 2.0.

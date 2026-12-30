@@ -1,0 +1,332 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+.docs-hero {
+    position: relative;
+    border-radius: 1rem;
+    overflow: hidden;
+    border: 1px solid var(--color-fd-border);
+    background-color: var(--color-fd-card);
+    --hero-padding: clamp(1.5rem, 3.3cqw, 2.75rem);
+    --sun-glow: #ff911c23;
+    --sky-glow: #868fff1c;
+}
+
+.dark .docs-hero {
+    --sun-glow: #f27b1830;
+    --sky-glow: #405afd26;
+}
+
+.docs-hero-main {
+    position: relative;
+    display: flex;
+    align-items: center;
+    background:
+        radial-gradient(ellipse 32% 100% at 82% 50%, var(--sun-glow), transparent),
+        radial-gradient(ellipse 46% 92% at 70% 80%, var(--sky-glow), transparent);
+
+    &::before {
+        position: absolute;
+        content: "";
+        inset: 0;
+        background: radial-gradient(circle, currentColor 0.8px, transparent 1px) center / 15px 15px;
+        mask-image: linear-gradient(90deg, transparent 40%, black 70%);
+        opacity: 0.12;
+    }
+}
+
+.docs-hero-text {
+    position: relative;
+    z-index: 1;
+    padding: var(--hero-padding);
+    width: 52%;
+
+    & p {
+        font-size: 1rem;
+        line-height: 1.6;
+        color: var(--color-fd-muted-foreground);
+        text-wrap: pretty;
+    }
+
+    & p a {
+        color: var(--color-fd-primary);
+        font-weight: 500;
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
+    }
+
+    & .docs-hero-lead {
+        margin-block: 0.875rem 0.625rem;
+        font-weight: 620;
+        font-size: clamp(0.78rem, 1.82cqw, 1.425rem);
+        letter-spacing: -0.025em;
+        color: var(--color-fd-foreground);
+        line-height: 1.4;
+        text-wrap: balance;
+    }
+
+    & .docs-hero-description {
+        color: var(--docs-copy);
+    }
+
+    & strong, & em {
+        font-weight: 600;
+        font-style: normal;
+        color: var(--color-fd-foreground);
+    }
+
+    @container (width >= 15rem) {
+        & em:last-child {
+            white-space: nowrap;
+        }
+    }
+
+    & h1 strong, & em {
+        color: var(--color-fd-primary);
+    }
+}
+
+.docs-eyebrow {
+    display: flex;
+    gap: 0.65rem;
+    align-items: center;
+    font: 600 0.75rem/1.2 var(--font-mono);
+    color: var(--color-fd-primary);
+    text-transform: uppercase;
+    letter-spacing: 0.115em;
+
+    & span {
+        width: 1.25rem;
+        height: 0.75rem;
+        transform: skew(-25deg);
+        background: repeating-linear-gradient(to right, currentColor 0 4px, transparent 4px 7px);
+    }
+}
+
+.docs-logo-art {
+    position: relative;
+    width: 46%;
+    aspect-ratio: 2;
+    pointer-events: none;
+
+    & svg {
+        position: absolute;
+        left: -10%;
+        width: 120%;
+        mask-image: linear-gradient(to right, transparent, black 20%);
+    }
+
+    & .docs-signal {
+        filter: drop-shadow(0 0 4px currentColor);
+    }
+}
+
+.docs-wordmark {
+    position: absolute;
+    inset: 26% 9% 26% 19%;
+    background: url("../../../brand-assets/Logo/SVG/iggy-apache-color-lightbg.svg") center / contain no-repeat;
+}
+
+.dark .docs-wordmark {
+    background-image: url("../../../brand-assets/Logo/SVG/iggy-apache-color-darkbg.svg");
+}
+
+.docs-hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    margin-top: clamp(1.25rem, 2.3cqw, 1.75rem);
+    gap: 0.75rem;
+
+    & a {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.625rem;
+        min-height: 2.75rem;
+        background-color: var(--color-fd-secondary);
+        border: 1px solid var(--color-fd-border);
+        border-radius: 0.5rem;
+        padding: 0.65rem 1rem;
+        font-size: 0.9375rem;
+        font-weight: 550;
+        line-height: 1.4;
+    }
+
+    & a:hover {
+        background-color: var(--color-fd-accent);
+    }
+
+    & a:first-child {
+        background-color: #ff9026;
+        border-color: #ff8620;
+        color: #1a0f0b;
+        font-weight: 650;
+    }
+
+    & a:first-child:hover {
+        background-color: #ffa64b;
+    }
+
+    & svg {
+        width: 1.1rem;
+        height: 1.1rem;
+    }
+}
+
+.docs-benchmarks {
+    display: grid;
+    gap: 0.5rem;
+    padding: 1.25rem var(--hero-padding);
+    border-top: 1px solid var(--color-fd-border);
+    font-size: 0.9375rem;
+    line-height: 1.55;
+
+    & h2 {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        font-size: 1.125rem;
+        letter-spacing: -0.025em;
+    }
+
+    & h2 svg, & a:is(:hover, :focus-visible) {
+        color: var(--color-fd-primary);
+    }
+
+    & p, & a svg {
+        color: var(--color-fd-muted-foreground);
+    }
+
+    & p {
+        font-size: clamp(0.8125rem, 4.1cqw, 0.9375rem);
+    }
+
+    & abbr {
+        text-decoration: none;
+    }
+
+    & div {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0 1.75rem;
+    }
+
+    & a {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.375rem;
+        min-height: 2rem;
+        font-size: 0.875rem;
+        font-weight: 550;
+    }
+}
+
+@container (width < 38rem) {
+    .docs-benchmarks div {
+        display: grid;
+        gap: 0 0.5rem;
+        grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+
+        & a {
+            min-height: 2.5rem;
+            font-size: 0.8125rem;
+        }
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .docs-hero:has(a:is(:hover, :focus-visible)) .docs-signal {
+        animation: docs-stream 1.8s ease-out;
+    }
+
+    @keyframes docs-stream {
+        to { stroke-dashoffset: -100; }
+    }
+}
+
+@container (width < 54rem) {
+    .docs-hero-actions {
+        gap: 0.5rem;
+
+        & a {
+            padding: 0.625rem 0.75rem;
+            font-size: 0.875rem;
+        }
+    }
+}
+
+@container (width < 42rem) {
+    .docs-hero {
+        --hero-padding: clamp(1.25rem, 6cqw, 2.25rem);
+    }
+
+    .docs-hero-main {
+        flex-direction: column;
+        background:
+            radial-gradient(ellipse 52% 43% at 66% 80%, var(--sun-glow), transparent),
+            radial-gradient(ellipse 70% 42% at 42% 100%, var(--sky-glow), transparent);
+
+        &::before {
+            mask-image: linear-gradient(transparent 40%, black 70%);
+        }
+    }
+
+    .docs-logo-art {
+        width: min(86%, 23rem);
+        margin: 0.5rem 0 1rem;
+    }
+
+    .docs-hero-text {
+        width: 100%;
+        padding-bottom: 0;
+
+        & .docs-hero-lead {
+            font-size: clamp(0.6875rem, 3.75cqw, 1.25rem);
+            letter-spacing: -0.035em;
+        }
+    }
+
+    .docs-hero-actions {
+        margin-bottom: 0.65rem;
+
+        & a {
+            gap: 0.45rem;
+        }
+    }
+}
+
+@container (width < 21rem) {
+    .docs-hero {
+        --hero-padding: 1rem;
+    }
+
+    .docs-hero-text .docs-hero-lead {
+        letter-spacing: -0.055em;
+    }
+
+    .docs-hero-actions a {
+        font-size: 0.8125rem;
+        padding-inline: 0.5rem;
+        gap: 0.3rem;
+    }
+
+    .docs-hero-actions a:last-child svg {
+        display: none;
+    }
+}

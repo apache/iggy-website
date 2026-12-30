@@ -19,6 +19,8 @@
 
 import defaultMdxComponents from "fumadocs-ui/mdx";
 import { Mermaid } from "@/components/mermaid";
+import { AgentLog } from "@/components/docs/agent-log";
+import { DocsHero } from "@/components/docs/hero";
 import {
   MessageFlowDiagram,
   ShardDiagram,
@@ -34,7 +36,6 @@ import {
   ServerEcosystem,
   WhyIggy,
   QuickStartSnippet,
-  DocsHero,
 } from "@/components/architecture-diagrams";
 import { Bench090DurabilityChart, Bench090LatencyChart } from "@/components/bench-0-9-0";
 import { DashboardChart } from "@/components/dashboard-chart";
@@ -59,6 +60,7 @@ export function getMDXComponents(components?: MDXComponents): MDXComponents {
     WhyIggy,
     QuickStartSnippet,
     DocsHero,
+    AgentLog,
     Bench090DurabilityChart,
     Bench090LatencyChart,
     DashboardChart,

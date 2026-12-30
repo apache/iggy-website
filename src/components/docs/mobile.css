@@ -1,0 +1,193 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+/* Radix mounts search outside the documentation layout. */
+body:has(.iggy-docs) [role="dialog"]:has(#fd-search-list) {
+    top: max(0.5rem, (var(--docs-viewport, 100dvh) - 34rem) / 2);
+
+    & #fd-search-list {
+        max-height: min(460px, var(--docs-viewport, 100dvh) - 6rem);
+        overscroll-behavior: contain;
+        overflow-wrap: anywhere;
+    }
+}
+
+@media (pointer: coarse), (width < 48rem) {
+    body:has(.iggy-docs) [role="dialog"]:has(#fd-search-list) {
+        top: max(0.5rem, env(safe-area-inset-top));
+
+        & #fd-search-list {
+            max-height: calc(var(--docs-viewport, 100dvh) - 6rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+        }
+
+        & :is(button, [role=option]) {
+            min-height: 44px;
+        }
+
+        & button {
+            min-width: 44px;
+        }
+
+        & div:has(> input) {
+            padding-block: 0.375rem;
+        }
+    }
+
+    .iggy-docs {
+        & #nd-subnav button, & .docs-actions > *, & figure.shiki button,
+        & #nd-sidebar-mobile button[aria-controls="nd-sidebar-mobile"] {
+            min-height: 44px;
+            min-width: 44px;
+        }
+
+        & #nd-page .prose button:not([aria-label="Copy Anchor Link"]),
+        & #nd-subnav a, & [data-toc-popover-trigger], & [data-toc-popover-content] a,
+        & #nd-sidebar-mobile :is(a, button), & .docs-section-heading :is(a, button),
+        & .docs-overview-links nav a, & .docs-benchmarks div a, & .docs-proposals a,
+        & .docs-related a {
+            min-height: 44px;
+        }
+
+        & .docs-related {
+            padding-block: 0.25rem;
+        }
+
+        & .docs-overview-links nav a {
+            display: inline-flex;
+            align-items: center;
+        }
+
+        & #nd-sidebar-mobile {
+            width: min(91%, 380px);
+            overflow-wrap: anywhere;
+            height: 100dvh;
+            padding-bottom: env(safe-area-inset-bottom);
+            overscroll-behavior: contain;
+
+            & > div:first-child {
+                padding: max(0.375rem, env(safe-area-inset-top)) min(4vw, 1rem) 0.375rem;
+            }
+
+            & [data-radix-scroll-area-viewport] {
+                padding-inline: min(4vw, 1rem);
+            }
+        }
+
+        & #nd-page .prose .shiki button {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+    }
+}
+
+@media (width < 48rem) {
+    .iggy-docs #nd-page:not(.docs-home) {
+        padding: min(1.25rem, 5vw);
+
+        & > h1 {
+            font-size: min(2rem, 16vw);
+        }
+    }
+
+    .iggy-docs #nd-page > div.grid > a {
+        padding: min(1rem, 4vw);
+
+        & > div > p {
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+    }
+
+    .iggy-docs [data-header-body] {
+        padding-inline: min(1rem, 4vw);
+
+        & > div:first-child {
+            min-width: 0;
+        }
+
+        & img {
+            height: min(2.25rem, 33px);
+        }
+    }
+
+    .iggy-docs #nd-notebook-layout {
+        --fd-header-height: clamp(56px, 3.5rem, 72px);
+    }
+
+    .iggy-docs .docs-home-link {
+        font-size: min(1.0625rem, 6.25vw);
+    }
+
+    .iggy-docs #nd-subnav button {
+        padding: 6px;
+        margin-inline-end: 0;
+    }
+
+    .iggy-docs #nd-sidebar-mobile {
+        & div:has(> .kapa-ask-ai) {
+            flex-wrap: wrap;
+        }
+
+        & button[aria-haspopup="dialog"] {
+            padding-inline: min(3vw, 0.75rem);
+            gap: min(2vw, 0.5rem);
+            white-space: normal;
+        }
+
+        & button[aria-haspopup="dialog"] > div:first-child {
+            max-width: 10vw;
+        }
+
+        & [data-radix-scroll-area-viewport] :is(button, a) {
+            gap: min(2vw, 0.7rem);
+            padding-inline: min(2vw, 0.5rem);
+        }
+    }
+
+    .iggy-docs .docs-article-toolbar {
+        flex-wrap: wrap;
+    }
+
+    .iggy-docs .docs-actions {
+        margin-inline-start: auto;
+    }
+
+    .iggy-docs .docs-article-toolbar nav {
+        flex: 1 1 7rem;
+    }
+
+    .iggy-docs .docs-article-toolbar nav > div {
+        overflow-wrap: anywhere;
+    }
+
+    .iggy-docs .docs-home-link::before {
+        margin-inline: min(0.75rem, 3vw);
+    }
+}
+
+@media (height < 30rem) {
+    .iggy-docs #nd-notebook-layout {
+        --fd-header-height: 3rem;
+    }
+
+    .iggy-docs #nd-subnav img {
+        height: 2rem;
+    }
+}
