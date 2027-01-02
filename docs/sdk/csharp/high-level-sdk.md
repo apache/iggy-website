@@ -1,0 +1,304 @@
+# High-level SDK
+
+> IggyPublisher and IggyConsumer for C#, with background batching, retries and automatic offset commits.
+
+Rendered page: https://iggy.apache.org/docs/sdk/csharp/high-level-sdk/
+
+Source: https://github.com/apache/iggy/blob/master/docs/sdk/csharp/high-level-sdk.mdx
+
+Docs version: the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors
+
+The per-call [`IIggyClient`](https://iggy.apache.org/docs/sdk/csharp/guide.md) API is explicit but verbose - you manage partitioning, batching, retries, and offsets yourself. The high-level `IggyPublisher` and `IggyConsumer` wrap that surface with fluent builders that handle:
+
+- **Background sending** with buffering, batching, and retries
+- **Automatic stream/topic/consumer-group creation**
+- **Automatic offset commits** (on each poll, after each received message, or manual)
+- **Consuming a topic as an async stream** (`IAsyncEnumerable`)
+- **Typed message (de)serialization**
+- Sending and receiving over **rented, pooled buffers** to avoid separate payload copies on TCP
+
+The fragments below reuse an authenticated `client` and the imports in the first example. The named streams/topics must already exist unless the snippet creates them. Both abstractions can be built from an existing connected client via `IggyPublisherBuilder.Create(...)` / `IggyConsumerBuilder.Create(...)`, or equivalently via the `client.CreatePublisherBuilder(...)` / `client.CreateConsumerBuilder(...)` extension methods from `Apache.Iggy.Extensions`.
+
+## IggyPublisher
+
+Configure a publisher, initialize it, then send. `InitAsync` validates (and optionally creates) the stream and topic:
+
+```csharp
+using Apache.Iggy.Contracts;
+using System.Buffers;
+using System.Text;
+using System.Text.Json;
+using Apache.Iggy;
+using Apache.Iggy.Consumers;
+using Apache.Iggy.Kinds;
+using Apache.Iggy.Messages;
+using Apache.Iggy.Publishers;
+
+await using var publisher = IggyPublisherBuilder.Create(
+    client,
+    Identifier.String("my-stream"),
+    Identifier.String("my-topic")
+)
+.WithPartitioning(Partitioning.None())
+.WithBackgroundSending(enabled: true, batchSize: 100)
+.WithRetry(maxAttempts: 3)
+.Build();
+
+await publisher.InitAsync();
+
+var messages = new List<Message>
+{
+    new(Guid.NewGuid(), "Message 1"u8.ToArray()),
+    new(0, "Message 2"u8.ToArray())
+};
+
+await publisher.SendMessagesAsync(messages);
+
+// Drain the background queue, then dispose
+await publisher.WaitUntilAllSendsAsync();
+```
+
+### Publisher builder options
+
+| Method | Description |
+|--------|-------------|
+| `WithConnection(protocol, address, login, password, receiveBufferSize = null, sendBufferSize = null, reconnectionSettings = null)` | Connection settings - only used when the builder creates its own client (i.e. the `Create(streamId, topicId)` overload, without an existing client). A builder-created TCP client auto-logs in and reuses the credentials across reconnects. For HTTP, supply an explicitly authenticated client |
+| `WithConnection(protocol, address, personalAccessToken, receiveBufferSize = null, sendBufferSize = null, reconnectionSettings = null)` | Same, authenticating with a personal access token instead of a username and password |
+| `WithPartitioning(partitioning)` | Routing strategy for produced messages (default: balanced) |
+| `CreateStreamIfNotExists(name)` | Auto-create the stream on `InitAsync` if missing |
+| `CreateTopicIfNotExists(name, topicPartitionsCount = 1, compressionAlgorithm = None, messageExpiry = TimeSpan.Zero, maxTopicSize = 0)` | Auto-create the topic on `InitAsync` if missing |
+| `WithRetry(enabled = true, maxAttempts = 3, initialDelay = 100ms, maxDelay = 10s, backoffMultiplier = 2.0)` | Retry background sends with exponential backoff. Direct sends surface errors |
+| `WithBackgroundSending(enabled = true, queueCapacity = 10000, batchSize = 100, flushInterval = 100ms, disposalTimeout = 5s)` | Queue and flush sends in the background for higher throughput |
+| `WithEncryptor(encryptor)` | Client-side payload encryption. Only valid on a builder-created client - for an external client, set `IggyClientConfigurator.MessageEncryptor` instead |
+| `SubscribeOnBackgroundError(handler)` | Observe background-processing errors (only fires when background sending is enabled) |
+| `SubscribeOnMessageBatchFailed(handler)` | Fires when a batch fails after all retries are exhausted, or at once without retrying when a send has an unknown outcome or a final refusal (only with background sending - direct sends throw to the caller instead) |
+| `WithLogger(loggerFactory)` | Logger factory for diagnostics |
+
+`IggyPublisherBuilder` has no rack method. When the publisher creates its own TCP client, set `ClientRack` in an `IggyPublisherConfig` with `CreateIggyClient = true`, so the client [reads and sends in its rack](https://iggy.apache.org/docs/clustering/client-failover/#read-and-send-in-the-clients-rack). The typed builder takes `WithClientRack(rack)` instead (see [Typed publisher](https://iggy.apache.org/docs/sdk/csharp/high-level-sdk/#typed-publisher)). For an existing client, set `ClientRack` on its configurator (see [Client configuration](https://iggy.apache.org/docs/sdk/csharp/guide/#client-configuration)).
+
+```csharp
+using Apache.Iggy.Enums;
+
+await using var publisher = IggyPublisherBuilder.Create(new IggyPublisherConfig
+{
+    CreateIggyClient = true,
+    Protocol = Protocol.Tcp,
+    Address = "127.0.0.1:8090",
+    Login = "iggy",
+    Password = "iggy",
+    StreamId = Identifier.String("my-stream"),
+    TopicId = Identifier.String("my-topic"),
+    ClientRack = "zone-a"
+}).Build();
+```
+
+**`WithRetry` parameters**
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `enabled` | `bool` | `true` | Whether retry is enabled |
+| `maxAttempts` | `int` | `3` | Total send attempts, including the first send |
+| `initialDelay` | `TimeSpan?` | `100ms` | Delay before the first retry |
+| `maxDelay` | `TimeSpan?` | `10s` | Maximum delay between retries |
+| `backoffMultiplier` | `double` | `2.0` | Multiplier for the retry delay. With retries enabled, a negative value fails validation. |
+
+**`WithBackgroundSending` parameters**
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `enabled` | `bool` | `true` | Whether background sending is enabled |
+| `queueCapacity` | `int` | `10000` | Max queued send calls (one slot per `SendMessagesAsync` call, regardless of batch size) |
+| `batchSize` | `int` | `100` | Flush threshold in messages. An individual send call is not split |
+| `flushInterval` | `TimeSpan?` | `100ms` | Interval at which pending messages are flushed |
+| `disposalTimeout` | `TimeSpan?` | `5s` | Initial wait for the processor to stop. If it expires, `DisposeAsync` cancels the send and waits up to five more seconds for its outcome. Disposal can discard queued sends. |
+
+A batch also flushes once its accumulated payload reaches `IggyPublisherConfig.BackgroundMaxBatchBytes` (default 256 KiB, `0` disables the byte gate) - whichever of `batchSize` or the byte limit is hit first. This knob has no builder method. Set it on the config directly if needed. If the next queued send spreads the origin timestamps of a batch more than `uint.MaxValue` microseconds apart, the batch flushes before that send. This span is the most that one TCP batch holds. Await `WaitUntilAllSendsAsync` before disposal to finish queued sends. Disposal alone can discard them. Background send calls return an empty confirmation list before delivery, and failures are reported through the subscribed events.
+
+`DisposeAsync` always waits until the handlers of `SubscribeOnBackgroundError` and `SubscribeOnMessageBatchFailed` processed the queued events, for up to five seconds. If `disposalTimeout` expired, the wait for the outcome of the canceled send uses part of these five seconds. When they end, `DisposeAsync` drops the events that are still queued and logs a warning. Do not await `DisposeAsync` in one of these handlers. It waits for that handler until the five seconds end, and then drops the other queued events.
+
+### Publishing with rented batches
+
+`SendMessagesAsync` accepts messages with `ReadOnlyMemory<byte>` payloads, which can share backing storage. On hot paths, build a `RentedMessageBatch` instead - every payload is written into a single buffer rented from the shared array pool - and hand it to `SendAsync`:
+
+```csharp
+using Apache.Iggy.Contracts;
+using System.Text.Json;
+using Apache.Iggy.Messages;
+
+using var builder = new RentedMessageBatchBuilder(sizeHint: 4096);
+
+foreach (var evt in events)
+{
+    // Serialize straight into the pooled buffer (static lambda + state = no closure allocation)
+    builder.Add(evt, static (e, writer) =>
+    {
+        using var json = new Utf8JsonWriter(writer);
+        JsonSerializer.Serialize(json, e);
+    }, Guid.NewGuid());
+}
+
+var batch = builder.Build();
+await publisher.SendAsync(batch);
+await publisher.WaitUntilAllSendsAsync();
+```
+
+`RentedMessageBatchBuilder`:
+
+| Member | Description |
+|--------|-------------|
+| `new RentedMessageBatchBuilder(sizeHint = 1024)` | Initial capacity hint (bytes) for the rented buffer |
+| `Add(payload, id = null, userHeaders = null)` | Copies a `ReadOnlySpan<byte>` payload into the shared buffer |
+| `Add(state, writePayload, id = null, userHeaders = null)` | Writes the payload via an `Action<TState, IBufferWriter<byte>>` callback directly into the buffer |
+| `Count` | Number of payloads added so far |
+| `Build()` | Materializes the `RentedMessageBatch`. The builder must not be used afterwards |
+
+A `null` message id sends the message with id 0, letting the server assign one.
+
+Ownership rules:
+
+- `publisher.SendAsync(batch)` **takes ownership** - do not dispose the batch yourself. Its buffer returns to the pool once the batch is sent (immediately, or after the background flush).
+- For a direct low-level send, pass `batch.Messages` to `client.SendMessagesAsync(...)` yourself, `await` it, then dispose the batch (`using var batch = builder.Build()`).
+- After disposal, `batch.Messages` and every payload's `Span` throw `ObjectDisposedException` instead of reading recycled pool memory.
+- Dispose the builder only when abandoning it before `Build()`. A `using` on the builder is safe either way (it becomes a no-op after `Build()`).
+
+### Typed publisher
+
+For automatic object serialization, use `IggyPublisherBuilder<T>` with an `ISerializer<T>`:
+
+```csharp
+await using var publisher = IggyPublisherBuilder<Order>.Create(
+    client,
+    Identifier.String("orders-stream"),
+    Identifier.String("orders-topic"),
+    new OrderSerializer()
+).Build();
+
+await publisher.InitAsync();
+await publisher.SendAsync(new List<Order> { new(Guid.NewGuid(), 99.90m) });
+
+record Order(Guid OrderId, decimal Amount);
+
+class OrderSerializer : ISerializer<Order>
+{
+    public void Serialize(Order data, IBufferWriter<byte> writer) =>
+        writer.Write(JsonSerializer.SerializeToUtf8Bytes(data));
+}
+```
+
+Besides the collection overload, `SendAsync` also accepts a single item (`SendAsync(order, messageId: null, userHeaders: null)`) or a collection of `(data, messageId, userHeaders)` tuples when you need per-message ids or headers.
+
+For JSON you don't need a custom serializer - the built-in `SystemTextJsonSerializer<T>` (in `Apache.Iggy.Publishers`) writes System.Text.Json output directly into the send buffer, with optional `JsonSerializerOptions`:
+
+```csharp
+await using var publisher = IggyPublisherBuilder<Order>.Create(
+    client,
+    Identifier.String("orders-stream"),
+    Identifier.String("orders-topic"),
+    new SystemTextJsonSerializer<Order>()
+).Build();
+```
+
+A typed builder that creates its own TCP client takes the rack of that client with `WithClientRack`. The inherited `With*` methods return the untyped builder, so call them on the typed variable and build from it:
+
+```csharp
+var builder = IggyPublisherBuilder<Order>.Create(
+    Identifier.String("orders-stream"),
+    Identifier.String("orders-topic"),
+    new SystemTextJsonSerializer<Order>()
+).WithClientRack("zone-a");
+builder.WithConnection(Protocol.Tcp, "127.0.0.1:8090", "iggy", "iggy");
+await using var publisher = builder.Build();
+```
+
+With background sending enabled, typed values are serialized at flush time. Keep them immutable or pass a snapshot until `WaitUntilAllSendsAsync` completes.
+
+There is **no built-in deserializer counterpart** - consumers implement `IDeserializer<T>` themselves (see [Typed consumer](https://iggy.apache.org/docs/sdk/csharp/high-level-sdk/#typed-consumer)).
+
+## IggyConsumer
+
+The consumer reads through a `PartitionReader` and yields one message at a time. A standalone consumer requires `WithPartitions`. A group consumer follows the server assignment.
+
+```csharp
+using Apache.Iggy.Contracts;
+using System.Text;
+using Apache.Iggy;
+using Apache.Iggy.Consumers;
+using Apache.Iggy.Kinds;
+
+await using var consumer = IggyConsumerBuilder.Create(
+    client, Identifier.String("my-stream"), Identifier.String("my-topic"), Consumer.New(1))
+    .WithPartitions(0)
+    .WithPollingStrategy(PollingStrategy.Next())
+    .WithPollOptions(new PollOptions { Count = 100, MaxWait = TimeSpan.FromSeconds(5) })
+    .Build();
+await consumer.InitAsync();
+await foreach (var received in consumer.ReceiveAsync())
+{
+    Console.WriteLine(Encoding.UTF8.GetString(received.Message.Payload));
+    await consumer.CommitAsync(received.Checkpoint!);
+}
+```
+
+The fragment assumes a connected client. Manual commits are the default. Commit the checkpoint after processing. `DisposeAsync` calls `ShutdownAsync` to close the reader and leave the group.
+
+### Consumer groups
+
+Use `Consumer.Group("my-group")` and `WithConsumerGroup("my-group", createIfNotExists: true)`. For a numeric group ID, also specify the group name even when automatic creation is disabled; the consumer joins by group name, not by the numeric ID. Do not supply standalone partitions. Set `WithPollOptions(new PollOptions { Commit = CommitPolicy.Auto() })` for automatic commits after processing.
+
+`AutoCommit.Default` stores every 10,000 messages or five seconds. `CommitAfter.Processing` counts a message when enumeration advances or a `ConsumeAsync` handler succeeds. A handler exception ends consumption and, under `CommitAfter.Processing`, `CommitAfter.Marked`, and `CommitPolicy.Manual`, leaves that message uncounted and rewinds the batch cursor so the next `ConsumeAsync` delivers that message again (use `SeekAsync` to move past a message that always fails). Under `CommitAfter.Delivery`, the message is already counted before the handler runs and is not redelivered after a handler exception. `CommitAfter.Marked` supports explicit progress marking after concurrent work.
+
+`CommitPolicy.OnRead` submits the offset before processing. It cannot be combined with a consumer encryptor. See [Deferred polling](https://iggy.apache.org/docs/sdk/deferred-polling.md).
+
+If a handler (or a task started by it) calls `ShutdownAsync`, the call requests shutdown and returns immediately. After the handler succeeds, `ConsumeAsync` counts the message under `CommitAfter.Processing`, closes the reader and reports any close error. Keep any `CancellationTokenSource` passed to `ShutdownAsync` alive until `ConsumeAsync` completes the deferred close. If both the handler and the close fail, `ConsumeAsync` reports the handler error. A later `ShutdownAsync` call reports the close error.
+
+### Consumer builder options
+
+Use `WithPollOptions` for count, wait, minimum count, byte budget and commit policy. Use `WithPartitions` for standalone partition selection, and `WithPollingStrategy` for the initial position. Use `WithClientRack` to set the `ClientRack` of the client the builder creates (see [Client configuration](https://iggy.apache.org/docs/sdk/csharp/guide/#client-configuration)). For an existing client, set `ClientRack` on its configurator instead. The previous `WithBatchSize`, `WithPollingInterval`, `WithPartitionId` and `WithAutoCommitMode` consumer methods are replaced.
+
+A read error that stops a partition ends enumeration with `ReadException`. Inspect `StopsPartition`, `IsResumable` and `Skip` before selecting a new start with `SeekAsync`. Automatic retries do not discard an undecodable record without an application decision.
+
+A lost read ends the loop with `ReadException` and status 14010. When `Lost` is non-null, `Lost.Value.First` (or `Lost?.First`) is the first offset at risk, and `Lost.Value.Last` is `null` when the end is unknown (unlike the Rust, Go and Java SDKs, which always report both bounds). If `StopsPartition` is true, use `SeekAsync` before you read that partition again. Otherwise the next loop can continue. A loss from an earlier assignment never stops the current assignment.
+
+### Geo topics and their shadow topics
+
+> Unreleased: `Apache.Iggy` 0.10.0 has no geo consumer. Build the SDK from source until a later release ships it.
+
+A geo topic exists in each datacenter under the same stream and topic name. The messages written in another datacenter are in a read-only shadow topic of the same name, such as `payments` in the stream `__shadow_dc-b_orders`. `WithShadows` turns the builder into one of an `IggyGeoConsumer`, which reads the topic in this cluster and each of its shadow topics as one consumer:
+
+```csharp
+await using var consumer = IggyConsumerBuilder.Create(
+    client, Identifier.String("orders"), Identifier.String("payments"), Consumer.Group("billing"))
+    .WithShadows()
+    .SubscribeOnError(args =>
+    {
+        Console.WriteLine($"Read error: {args.Error.Message}");
+        return Task.CompletedTask;
+    })
+    .Build();
+await consumer.InitAsync();
+await foreach (var received in consumer.ReceiveAsync())
+{
+    Console.WriteLine($"From {received.Origin}: {Encoding.UTF8.GetString(received.Message.Payload)}");
+    await consumer.CommitAsync(received.Checkpoint);
+}
+```
+
+| Method | Default | Behavior |
+| --- | --- | --- |
+| `WithSources` | `GeoSources.Both` | Read the topic in this cluster, its shadow topics, or both |
+| `WithDiscoveryInterval` | Five seconds | How often the consumer looks for shadow topics that appeared or went away |
+| `SubscribeOnError` | None | Receives the errors that end no loop |
+
+The settings made before `WithShadows` apply to the reader of each topic. Each topic is an ordinary group of the same name, with its own offsets and its own partition assignment. The consumer creates the group on a shadow topic that has none. `WithConsumerGroup` decides whether it also creates the one on the topic in this cluster.
+
+`CommitAsync` stores the checkpoint in the topic that handed it over. Order holds within one origin and partition only, and shadow messages arrive seconds after local ones. An error that stops a partition ends the loop with a `GeoReadException`. Pass its `Origin` to `SeekAsync` to move that partition, and start the loop again. The consumer needs a TCP client and a consumer group. When it reads the topic in this cluster, the consumer refuses a topic that is not a geo topic and a shadow stream. See [Geo topics](https://github.com/apache/iggy/blob/master/core/server/docs/GEO_TOPICS.md#consumers) for how positions move between datacenters.
+
+### Consuming with rented buffers
+
+`ReceiveRentedAsync` exposes payloads from a pooled buffer. Dispose each yielded message before moving on, and copy bytes that must survive disposal. Read limits and commit policies are the same as for `ReceiveAsync`.
+
+### Typed consumer
+
+`IggyConsumerBuilder<T>` accepts an `IDeserializer<T>` and exposes `ReceiveDeserializedAsync`. Keep the typed builder in a variable before configuring it because inherited fluent methods return the base builder type. Use `WithPollOptions` to select the commit policy, and inspect each message status before accepting its progress.
+
+See the [C# examples](https://iggy.apache.org/docs/sdk/csharp/examples.md) for complete producer and consumer programs.

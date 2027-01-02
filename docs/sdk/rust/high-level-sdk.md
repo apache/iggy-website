@@ -1,0 +1,288 @@
+# High-level SDK
+
+> IggyProducer and IggyConsumer: batching, consumer groups and offset commits without the boilerplate.
+
+Rendered page: https://iggy.apache.org/docs/sdk/rust/high-level-sdk/
+
+Source: https://github.com/apache/iggy/blob/master/docs/sdk/rust/high-level-sdk.mdx
+
+Docs version: the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors
+
+`IggyProducer` batches writes and `IggyConsumer` reads messages through a partition reader. Both share the client's routing, session and recovery behavior. The consumer manages group membership and tracks checkpoints. Select when it stores those checkpoints through `PollOptions`.
+
+The snippets assume an async function with a `Result` return type and the `iggy`, Tokio and `futures-util` dependencies. Use the [Rust SDK setup](https://iggy.apache.org/docs/sdk/rust/intro.md) and a development server with the sample credentials.
+
+## Connection string
+
+Instead of providing the configuration for the client, you can use the connection string. It's a string that contains all the necessary information to connect to the Iggy API, and it works with all four transports:
+
+```text
+iggy://iggy:iggy@127.0.0.1:8090             (TCP, default)
+iggy+tcp://iggy:iggy@127.0.0.1:8090         (TCP, explicit)
+iggy+quic://iggy:iggy@127.0.0.1:8080        (QUIC)
+iggy+http://iggy:iggy@127.0.0.1:3000        (HTTP)
+iggy+ws://iggy:iggy@127.0.0.1:8092          (WebSocket)
+```
+
+Which can be used to create the client like this:
+
+```rust
+use futures_util::StreamExt;
+use iggy::prelude::*;
+use std::str::FromStr;
+
+let client = IggyClient::from_connection_string("iggy://iggy:iggy@127.0.0.1:8090")?;
+client.connect().await?;
+```
+
+HTTP requires an explicit login after construction. Consumer groups require a binary transport. Use an ordinary consumer with an explicit partition over HTTP.
+
+Options are appended as query parameters. For TCP:
+
+```text
+iggy://iggy:iggy@127.0.0.1:8090?reconnection_retries=5&reconnection_interval=5s&reestablish_after=10s&heartbeat_interval=3s&nodelay=true
+```
+
+The option keys differ per transport (for example QUIC uses `reconnection_max_retries` and `reconnection_reestablish_after` where TCP uses `reconnection_retries` and `reestablish_after`). Unknown keys are rejected as hard errors. See [Connection Strings](https://iggy.apache.org/docs/sdk/connection-strings.md) for the full per-transport option tables and defaults.
+
+### Signing in on a cluster
+
+The server address of a TCP, QUIC or WebSocket client can name several nodes of one cluster, separated by commas, in a connection string or in `server_address`:
+
+```text
+iggy://iggy:iggy@10.0.0.1:8090,10.0.0.2:8090,10.0.0.3:8090
+```
+
+The client tries the nodes in that order, then the nodes of the last cluster roster it read. A node that refuses the connection, or does not accept it within 2 s, gives the next node its turn. A node that accepts the connection gets at most 5 s for the sign-in while another node follows, so a node that is too busy to answer costs the client a few seconds, not its session. The last node to try gets the whole operation deadline. An explicit `login_user` or `login_with_personal_access_token` moves on the same way. After the first sign-in the client reads the roster of the cluster and connects to every node, so the list only needs nodes that can sign the client in. With a single address and no roster yet, there is no other node to try.
+
+If a binary connection succeeds but automatic sign-in fails temporarily, call `connect()` again to retry sign-in. If the server returns a different user ID from the one previously verified, the client tries to log out that session before the deadline and closes the link even if it cannot send the logout. Automatic sign-in then fails with `Unauthenticated` until you log in explicitly.
+
+On TCP, WebSocket and QUIC, losing the logout reply or cancelling logout after sending the request signs the client out locally. Calling `connect()` on the live connection keeps it signed out. Log in explicitly to start another session.
+
+`client_rack=eu-west-1a` in a connection string, or `with_client_rack("eu-west-1a")` on the TCP, QUIC or WebSocket builder, names the rack of the client, so it [reads and sends in its rack](https://iggy.apache.org/docs/clustering/client-failover/#read-and-send-in-the-clients-rack). An empty rack fails with `InvalidConfiguration` when the configuration is built or the client created.
+
+Unless you need client-side encryption, a custom `Partitioner`, or other settings outside the connection-string options, you should be good to go with the connection string. On the other hand, you can always make use of `IggyClientBuilder::from_connection_string()` to extend the options on top of the provided connection string.
+
+The `IggyClient` internally wraps its transport in an `IggyRwLock`, but the client itself does not implement `Clone`. Share an `Arc<IggyClient>` across tasks. Cloning the `Arc` keeps the same client and connection. Typically, it's a good idea to create a separate connection for producing and consuming, but it's not a requirement.
+
+The client's heartbeat task is shared with every `PartitionReader`, `IggyConsumer`, `IggyGeoConsumer`, and `IggyProducer` built from it. Dropping `IggyClient` leaves the heartbeat running while any of those handles survives, until binary `disconnect()`, `shutdown()` (including over HTTP), or the last handle drops.
+
+## Producer
+
+The producer is a high-level abstraction that allows you to send messages to the topic. It's quite simple to use and doesn't require you to handle the offsets, partitions or any other low-level details. To begin with, you can simply invoke `client.producer()` to get the `IggyProducerBuilder` allowing you to configure the producer. Let's take a look at the basic example:
+
+```rust
+let producer = client
+    .producer("my-stream", "my-topic")?
+    .direct(
+        DirectConfig::builder()
+            .batch_length(1000)
+            .linger_time(IggyDuration::from_str("5ms")?)
+            .build(),
+    )
+    .partitioning(Partitioning::balanced())
+    .build();
+producer.init().await?;
+```
+
+The direct producer splits each `send()` call into requests of at most 1000 messages. For sequential calls, the 5 ms linger setting delays a call until at least 5 ms after the previous successful send. It does not buffer messages between calls or delay individual chunks within a call. Choose `background` to buffer sends on worker tasks. `balanced` routes requests round-robin across partitions. By default, `init()` creates a missing stream and topic, requiring the corresponding permissions.
+
+Finally, you can use the `send()` method to send the messages to the topic. The producer **never needs to be a mutable binding**: both `init()` and `send()` take `&self`, so a plain `let producer` is enough for its whole life. Here's how you can send the messages:
+
+```rust
+let messages = vec![IggyMessage::from_str("hello")?, IggyMessage::from_str("world")?];
+producer.send(messages).await?;
+```
+
+Of course, you can provide the message headers, custom binary serialization etc. as it's the same `IggyMessage` type as the one used in the low-level API (use `IggyMessage::builder()` to set headers or a custom ID). The producer will take care of the rest, including the retries, partitioning, batching etc.
+
+Besides `send()`, the producer also offers `send_one(message)`, `send_with_partitioning(messages, partitioning)` to override the partitioning per call, and `send_to(stream, topic, messages, partitioning)` to target a different stream and topic.
+
+On TCP, WebSocket and QUIC, a definitive `HistoryUnavailable` (87) or `PartitionNotFound` (3007) refusal makes the producer refresh the partition count and choose again for a keyed or balanced batch. An explicit partition ID stays fixed. A batch that may already have committed never moves to another partition.
+
+### Background producer configuration
+
+The `background` mode buffers messages and sends them from shard workers, trading latency for throughput and backpressure control. `BackgroundConfig::builder()` exposes:
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `num_shards` | `1` | Number of shard workers running in parallel |
+| `sharding` | `OrderedSharding` | Routes each send to a worker. `OrderedSharding` keeps a stream/topic pair on one worker, which writes each partition in order. `BalancedSharding` round-robins across workers for maximum throughput and can reorder sends |
+| `linger_time` | `1ms` | How long a shard may wait before flushing an incomplete batch |
+| `batch_size` | 1 MiB | Per-worker flush threshold in bytes. `0` disables this trigger |
+| `batch_length` | `1000` | Per-worker flush threshold in **queued sends**, not individual messages. `0` disables this trigger |
+| `failure_mode` | `Block` | Behavior when the byte budget is exhausted: `Block`, `BlockWithTimeout(duration)`, or `FailImmediately` |
+| `max_buffer_size` | 32 MiB | Budget for message bytes buffered or in flight across all workers. `0` disables this budget |
+| `max_in_flight` | `0` | Maximum concurrent writes across workers. `0` sets no bound. `1` writes one request at a time for the whole producer |
+| `error_callback` | `LogErrorCallback` | Async callback invoked on errors the producer cannot recover from |
+
+A worker writes one request at a time per partition, in order, and different partitions concurrently. A partition that answers late, for example because its primary runs on an overloaded node, holds up only the sends that go to it, and a `balanced` send goes to the next partition that has no send in flight or waiting. A keyed send that saw another partition count of its topic than the keyed sends before it waits for them, so the sends of one key keep their order when partitions are added or removed. When the partition of a `balanced` or keyed send is removed, the send moves to another partition, ahead of the later sends that wait there.
+
+With the default `OrderedSharding`, background sends to a partition keep their order whether `send_to` uses the topic name or its numeric ID. After five seconds, the next send starts a background check of the cached identities. Sends continue on the existing queues during the check. If lookups keep failing, a rename can go undetected until a check succeeds.
+
+A route change triggers a fresh check before sending. At the deadline the producer can keep a previously verified separate queue, even after a route change. A shared queue needs a matching route epoch. A missing topic invalidates the cached check.
+
+If a name and ID now refer to different topics, a new send waits for earlier batches using that spelling before joining a separate queue. If a rename makes separate queues refer to one topic, all affected queues must drain before the next write. If the wait reaches the operation deadline, `send_to` returns `TransientNotAccepted` without queuing the batch.
+
+Sends that wait for a partition are merged into one request of up to `batch_size` bytes. A worker writes a send alone, with no other write to its topic in flight, when it cannot tell the partition before the write: over HTTP with `balanced` or keyed partitioning, and with a custom partitioner combined with an encryptor.
+
+A background write that a replica refused without committing it goes out again after a pause until the partition accepts it. A topic in the `geo` mode stores a batch in the object store before the free-space reserve check, so an origin recovery with `[geo] recover_unproven` can take back a batch refused with `FreeSpaceReserveReached` and its resend. A write whose outcome stays unknown at its deadline is replayed under its original request id until a replay proves that it committed, so it is never stored twice. It goes to `error_callback` only when the server refuses the replay for good or the session that holds the request is lost. An idempotent producer then still sends the chunk again with its producer section. The write keeps its partition busy meanwhile, so the sends after it in that partition wait and keep their order. During shutdown the worker reports a failed partition write and the sends waiting behind it to `error_callback`. A `LaneBlocked` cause carries the blocking operation ID for both a batch that never left the client and an idempotent retry blocked after an earlier attempt lost its reply. Check `ErrorCtx.uncertain` to see how many messages at the start of `messages` may already be stored on the server (`0` means no messages in `messages` have an unknown commit outcome). If the first write can still commit, the worker also refuses later keyed batches that moved to another partition after a count change. Partition writes and waits for `max_in_flight` slots share one deadline. Over HTTP, expiry before the request body leaves the client gives `TransientNotAccepted`. A write that can still commit gives `TransientNotCommitted`. An HTTP 201 confirms the write even if the response body stalls or the producer cannot decode the confirmations. The sends that a worker writes alone can go to different partitions, so it still tries the ones behind a failed one, and each partition that refuses one can add a deadline. When the server picks the partition, the worker tries them for one more deadline after the first refusal or missing answer.
+
+`batch_size` and `batch_length` are flush triggers checked after adding a send. The final send can take the buffer past the byte threshold. The linger deadline starts when an empty buffer receives a send. The first trigger reached causes a flush. Each worker also has a bounded queue, which can make dispatch wait independently of `failure_mode`. A send larger than the entire byte budget fails under every backpressure mode. Nonzero `max_buffer_size` and `max_in_flight` values must not exceed `tokio::sync::Semaphore::MAX_PERMITS`. Constructing the dispatcher with a larger value panics.
+
+Stop all senders, then call `producer.shutdown().await` to drain background queues and wait for writes and error callbacks. A refused write keeps its buffer space while it retries, so a send that waits for space can wait as long. When tasks share the producer, call `producer.end_write_retries()` before you wait for them to finish. Dropping the producer without shutdown can lose buffered messages. Shutdown does not turn failed writes into successful ones. The default error callback logs and drops failed sends.
+
+To construct a callback context outside the SDK, replace `ErrorCtx` struct literals with `ErrorCtx::new(cause, stream, topic, messages)`. Set `uncertain`, `committed`, the configured names and the partitioning override as needed. The constructor defaults to zero uncertain messages, no confirmations and no override.
+
+### Send confirmations
+
+Every send method returns a `SendMessagesResponse` carrying the commit confirmations of the chunks the send was split into. The list is **empty** whenever the server sends no confirmation payload, and always for a `background` producer, which hands the messages to a dispatcher and returns before the send happens. Branch on `confirmations.is_empty()` instead of indexing. A retried chunk may already have been committed by an earlier attempt, so a confirmation offset does not imply uniqueness. Direct-send completion follows the topic's [durability policy](https://iggy.apache.org/docs/server/durability.md).
+
+For a direct HTTP send, confirmations stop at the first unreadable HTTP 201 response body. That chunk succeeded. If a later chunk fails, `ProducerSendFailed.failed` begins with the first failed chunk. Successful chunks without confirmations appear in neither list. Resending them can create duplicates.
+
+## Consumer
+
+A consumer group reads its assigned partitions. A standalone consumer requires an explicit `.partitions(...)` list. The builder uses `PollingStrategy::next()`, a five-second server wait, up to 1000 messages and a 1 MiB reply. It stores no offsets by default.
+
+```rust
+let mut consumer = client
+    .consumer_group("my-consumer-group", "my-stream", "my-topic")?
+    .poll_options(PollOptions {
+        count: 1000,
+        commit: CommitPolicy::Manual,
+        ..PollOptions::wait(IggyDuration::from_str("5s")?)
+    })
+    .build();
+consumer.init().await?;
+
+while let Some(received) = consumer.next().await {
+    let received = received?;
+    println!("{}", std::str::from_utf8(&received.message.payload)?);
+    consumer.commit(received.checkpoint()).await?;
+}
+consumer.shutdown().await?;
+```
+
+Import `futures_util::StreamExt` to use `next()`. The mutable consumer drives reads and retries when polled. A checkpoint keeps the partition history and ownership that delivered the message. The server refuses checkpoints from a recreated partition. If the owner changes, the reader compares the stored offset with its confirmed position and any unresolved writes or reads. A mismatch ends the assignment. A matching offset permits the write under the installed owner but cannot identify which member stored it. Process messages before committing their checkpoints.
+
+### Consumer configuration
+
+| Method | Default | Behavior |
+| --- | --- | --- |
+| `poll_options(...)` | Five-second wait, manual commit | Read limits and commit policy |
+| `partitions(...)` | Required for standalone consumer | Explicit partition IDs. Refused for a group |
+| `prefetch_bytes(...)` | 16 MiB | Encoded bytes reserved for buffered and in-flight replies |
+| `prefetch_messages(...)` | 16000, or the larger poll count | Reserved messages |
+| `polling_strategy(...)` | `next()` | Start of a partition without a position |
+| `create_consumer_group_if_not_exists()` | Enabled | Create the group before joining |
+| `polling_retry_interval(...)` | One second | Delay after a refused read |
+| `init_retries(...)` | Disabled | Retry missing stream or topic during initialization |
+| `allow_replay()` | Disabled | Permit reads at or below stored progress |
+| `offset_drain_timeout(...)` | Five seconds | Shutdown budget for automatic stores |
+
+Group membership is managed by the reader. The old `auto_join_consumer_group`, `poll_interval`, `batch_length` and enum-based auto-commit consumer configuration are replaced by the current reader and `PollOptions` API.
+
+### Automatic commits
+
+To store progress after successful processing, use:
+
+```rust
+let options = PollOptions {
+    commit: CommitPolicy::Auto(AutoCommit::default()),
+    ..PollOptions::wait(IggyDuration::ONE_SECOND)
+};
+```
+
+The default automatic policy stores every 10,000 messages or five seconds, after processing. `CommitAfter::Delivery` counts a yielded message immediately. `CommitAfter::Marked` counts checkpoints that the application marks. A handler failure leaves its message uncounted when using processing-based commits.
+
+`CommitPolicy::OnRead` submits offsets with the read and can advance them before processing. The consumer refuses this policy with a client-side encryptor because decryption can fail after the store. Use manual or automatic commits instead.
+
+Always await `consumer.shutdown()` before dropping it. With `Auto`, shutdown returns an error if an offset store fails
+or the drain exceeds `offset_drain_timeout`. A zero timeout skips the wait. With `OnRead`, shutdown rewinds to the last
+delivered message. When a reader or consumer commit, seek or shutdown abandons an offset write with an unknown outcome,
+it returns `TransientNotCommitted` (without a dead operation ID) so a later commit can proceed; raw client offset calls
+still return `OperationUncertain(id)` for `resolve_operation` or `abandon_operation`. Shutdown still tries to leave the
+group if a store fails and logs any leave error. See [Deferred polling](https://iggy.apache.org/docs/sdk/deferred-polling.md) for the shared
+contract.
+
+### Read errors
+
+`ReadError` identifies the failed partition and contains its underlying error. Recoverable read failures are retried. A history change, uncertain read or undecodable message can stop a partition. Inspect the error before calling `seek(partition_id, strategy)` to select a new start. A `skip` continuation lets an application deliberately move past a record it cannot decode.
+
+Check `ReadError::lost` and `ReadError::revoked` before recovering a `FetchProgressUncertain` error. A lost range or a report from a revoked assignment needs neither `abandon_operation` nor `seek`. When both are present, the poll committed the missing range before a rebalance moved the partition and no member delivers it automatically.
+
+For `PartitionLaneBlocked`, call `resolve_operation` first to settle a retained offset store or delete. For a committing poll, resolution returns `FetchProgressUncertain` or, over HTTP, `FeatureUnavailable`. Release that poll with `abandon_operation`. If a definitive late binary reply already released it, abandonment returns `OperationNotRetained`. A stopped partition still needs a seek. Seeking to `Next` can skip messages starting at `first_missing`.
+
+The [source consumer example](https://github.com/apache/iggy/blob/master/examples/rust/src/new-sdk/consumer/main.rs) shows explicit recovery choices.
+
+### Geo topics and their shadow topics
+
+A geo topic exists in each datacenter under the same stream and topic name. The messages written in another datacenter are in a read-only shadow topic of the same name, such as `payments` in the stream `__shadow_dc-b_orders`. `with_shadows()` turns a consumer group into one consumer over the topic in this cluster and each of its shadow topics:
+
+```rust
+let mut consumer = client
+    .consumer_group("billing", "orders", "payments")?
+    .poll_options(PollOptions {
+        commit: CommitPolicy::Manual,
+        ..PollOptions::wait(IggyDuration::ONE_SECOND)
+    })
+    .with_shadows()
+    .sources(GeoSources::Both)
+    .build();
+consumer.init().await?;
+
+let mut outcome = Ok(());
+while let Some(received) = consumer.next().await {
+    let received = match received {
+        Ok(received) => received,
+        Err(error) => {
+            // The consumer reads on after an error of one topic.
+            eprintln!("read error: {error}");
+            continue;
+        }
+    };
+    match received.origin.name() {
+        Some(origin) => println!("from {origin}: {:?}", received.message.payload),
+        None => println!("from this datacenter: {:?}", received.message.payload),
+    }
+    if let Err(error) = consumer.commit(received.checkpoint()).await {
+        outcome = Err(error);
+        break;
+    }
+}
+consumer.shutdown().await?;
+outcome?;
+```
+
+| Method | Default | Behavior |
+| --- | --- | --- |
+| `sources(...)` | `GeoSources::Both` | Read the topic in this cluster, its shadow topics, or both |
+| `discovery_interval(...)` | Five seconds | How often the consumer lists the streams for shadow topics that appeared or went away |
+
+The options set before `with_shadows()` apply to the consumer of each topic. Each topic is an ordinary group of the same name, with its own offsets and its own partition assignment. `commit(checkpoint)` stores the checkpoint in the topic that yielded it. Order holds within one origin and partition only, and shadow messages arrive seconds after local ones. A topic without messages does not hold back the others. `init()` waits for no shadow topic to join its group. The joins share the client's requests, so a slow join can delay the other joins, but not the topics already read.
+
+A message carries `origin`: the `shadow_origin` of its shadow stream, or no name for the topic in this cluster. A read error is a `GeoReadError` that names the origin and the stream of the topic. Both are `None` when the search for shadow topics fails. Pass its origin to `seek(origin, partition_id, strategy)` to move a stopped partition. The consumer finds only the shadow streams the user may read, and reports a shadow topic it cannot open once. The geo consumers of one client share a listing of the streams that is younger than half their `discovery_interval`. Only a consumer group on a binary transport can read shadow topics this way, and `init()` refuses a topic in this cluster that is not a geo topic, or a shadow stream as the stream of the consumer. See [Geo topics](https://github.com/apache/iggy/blob/master/core/server/docs/GEO_TOPICS.md#consumers) for how positions move between datacenters.
+
+## Idempotent producer
+
+An idempotent producer prevents duplicate appends when the same producer batch is retried. Enable it with `.idempotent()` before `build()` and call `init()` to obtain a producer ID. The default is disabled, and this mode requires a binary transport.
+
+```rust
+let producer = client
+    .producer("my-stream", "my-topic")?
+    .idempotent()
+    .build();
+producer.init().await?;
+producer.send_one(IggyMessage::from_str("hello")?).await?;
+producer.shutdown().await;
+```
+
+Each chunk carries a producer ID, epoch and per-partition sequence. This is separate from message IDs and session retry protection. If a direct producer abandons an uncertain attempt and its retry fails without a retained operation, the cause is `TransientNotCommitted`. A lost final reply can leave `OperationUncertain(op)` for `resolve_operation`. If another operation blocks the retry, `LaneBlocked(op)` identifies that blocker. Check `uncertain` before resending because an earlier attempt may have committed. Upgrade all topic readers to compatible 0.10 clients before writing these batches. See [Idempotent producers](https://iggy.apache.org/docs/sdk/idempotent-producers.md) for limits.
+
+## Raw requests
+
+`send_binary_request(code, payload)` sends a raw request through a binary transport. `send_binary_request_to_replica(code, payload, replica_id)` targets a replica. Session-management commands remain restricted so a raw call cannot replace the client's session state. HTTP returns `FeatureUnavailable` for binary calls.
+
+Use `send_binary_request_to_replica_once(code, payload, replica_id)` for a single attempt at a non-replicated request. If the selected replica has no ready link, the method can return `TransientNotAccepted` without sending the command. It does not wait for reconnection or retry. Use `send_binary_request_to_replica` when you want the client to retry within the deadline.
+
+`send_http_request(method, path, body)` sends an HTTP request and returns its raw body. Binary transports return `FeatureUnavailable` for that call. Use typed APIs for commands whose route, ownership or recovery identity the SDK must manage.

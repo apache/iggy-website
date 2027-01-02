@@ -1,0 +1,220 @@
+# Apache Iggy
+
+> Apache Iggy is a persistent message streaming platform written in Rust, capable of processing millions of messages per second at ultra-low latency.
+
+These docs describe the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors. Check the deployed server and SDK versions before choosing an example. This site hosts documentation. Connect clients to your own Iggy server.
+
+## Start here
+
+- [Welcome](https://iggy.apache.org/docs.md) covers architecture, features, use cases, optional connectors and benchmarks.
+- [Quickstart](https://iggy.apache.org/docs/introduction/quickstart.md) starts the server and sends and receives a message.
+- [MCP server](https://iggy.apache.org/docs/ai/mcp.md) explains how to connect agent tools to Iggy over stdio or HTTP.
+- [Agent event logs](https://iggy.apache.org/docs/ai/agent-event-log.md) covers replay, recovery and auditing.
+- [OpenAPI specification](https://iggy.apache.org/openapi.json) describes the server HTTP API.
+- [Binary protocol](https://iggy.apache.org/docs/binary-protocol.md) covers TCP, QUIC and WebSocket.
+- [JSON index](https://iggy.apache.org/llms.json) lists Markdown sizes, sections, headings, canonical pages and source files.
+- [All current docs](https://iggy.apache.org/llms-full.txt) combines every page. For smaller contexts, use a section or individual page below.
+- [Releases](https://iggy.apache.org/downloads/), [community](https://iggy.apache.org/community/) and [source](https://github.com/apache/iggy).
+
+## Writing Iggy clients
+
+- Use the high-level producer and consumer API for anything beyond a first example. It handles consumer groups, offsets, batching and reconnection: https://iggy.apache.org/docs/sdk/rust/high-level-sdk.md
+- The server and each SDK have their own version numbers. Check that the SDK version you install matches the server: https://iggy.apache.org/docs/sdk/introduction.md
+- Some connection string keys differ between transports, and an unknown key is an error. Check the key for each transport before reusing a connection string: https://iggy.apache.org/docs/sdk/connection-strings.md
+- By default a client retries a failed connection forever, and only logs the retries if tracing is set up. For scripts that should fail fast, set `reconnection_retries=0` in the connection string (`reconnection_max_retries=0` for QUIC).
+
+## Running, tuning and benchmarking the server
+
+Read https://iggy.apache.org/docs/server/linux-tuning.md and https://iggy.apache.org/docs/server/benchmarking.md before you advise on a host or a benchmark. Distinguish measurements from experiments. Check the guidance for the host's provider and follow the CPU placement link when available.
+
+- Build the server and `iggy-bench` from source for each host with `RUSTFLAGS="-C target-cpu=native" cargo build --release --bin iggy-server --bin iggy-bench`. Run the binaries in `target/release/` directly. Never measure a dev build.
+- For a server built with mimalloc, set `MIMALLOC_ALLOW_THP=0` in its process environment before startup. The server reads `.env` too late. Check for `THP_enabled: 0` in `/proc/PID/status` where available. Compaction for transparent huge pages can stall shard threads.
+- `MIMALLOC_RESERVE_HUGE_OS_PAGES` counts 1 GiB per unit, not the pages of `vm.nr_hugepages`.
+- If buffered writes arrive in bursts, test a byte threshold for background writeback with `vm.dirty_background_bytes`. Measure each setting separately.
+- Test `noatime` on a dedicated data mount. On storage that supports discard, run `fstrim` after large deletions and outside the measurement window. Never format a disk on the assumption that a VM restart erased it.
+- `iggy-bench` connects to a running server and does not start one. Keep the workload, both durability policies, the CPU allocation and the storage identical between the runs you compare.
+- Read a host before changing it, change one setting at a time, and ask the person who owns the machine before any change that needs root.
+- Report throughput and p50, p99 and p99.9 latency with the hardware, kernel, build flags, command and host settings. Omit credentials. Record the change in the host's `compact_stall` counter. Published results are at https://benchmarks.iggy.apache.org.
+- For Kafka clients, read https://iggy.apache.org/docs/gateways/kafka.md. Measure the Kafka gateway with the load tools of the Kafka distribution, because `iggy-bench` speaks the native protocols. Run a release build of `iggy-gateway-kafka`, since `cargo run` without `--release` is a debug build.
+- Check the gateway release before you name an `IGGY_KAFKA_*` variable. Gateway 0.2.0 does not start on a variable it does not know, and `master` turns the bridge and idempotent producers on by default.
+
+## Docs by section
+
+Each file joins every page in one docs section.
+
+- [Introduction](https://iggy.apache.org/llms-full/introduction.txt): 7 pages, 54 KB
+- [Tutorials](https://iggy.apache.org/llms-full/tutorials.txt): 2 pages, 20 KB
+- [Server](https://iggy.apache.org/llms-full/server.txt): 20 pages, 641 KB
+- [Clustering](https://iggy.apache.org/llms-full/clustering.txt): 8 pages, 366 KB
+- [Binary Protocol](https://iggy.apache.org/llms-full/binary-protocol.txt): 7 pages, 139 KB
+- [Gateways](https://iggy.apache.org/llms-full/gateways.txt): 1 page, 31 KB
+- [Connectors](https://iggy.apache.org/llms-full/connectors.txt): 40 pages, 459 KB
+- [SDK](https://iggy.apache.org/llms-full/sdk.txt): 30 pages, 368 KB
+- [CLI](https://iggy.apache.org/llms-full/cli.txt): 2 pages, 32 KB
+- [Web UI](https://iggy.apache.org/llms-full/web_ui.txt): 1 page, 11 KB
+- [AI](https://iggy.apache.org/llms-full/ai.txt): 3 pages, 25 KB
+- [FAQ](https://iggy.apache.org/llms-full/faq.txt): 1 page, 6 KB
+
+## Documentation
+
+- [Welcome](https://iggy.apache.org/docs.md): Apache Iggy documentation: how Iggy organizes data into streams, topics, partitions and segments, and where to start.
+- Introduction
+  - [About](https://iggy.apache.org/docs/introduction/about.md): What Apache Iggy is: a persistent message streaming platform written in Rust, with QUIC, TCP, WebSocket and HTTP transports.
+  - [Concepts](https://iggy.apache.org/docs/introduction/concepts.md): The domain model behind Iggy, and how an append-only streaming log differs from a message broker.
+  - [Coming from Apache Kafka](https://iggy.apache.org/docs/introduction/coming-from-kafka.md): How Apache Kafka's topics, partitions, consumer groups and offsets map to Apache Iggy, and what works differently.
+  - [Glossary](https://iggy.apache.org/docs/introduction/glossary.md): Short definitions of the terms used across the Apache Iggy docs, with links to where each one is explained.
+  - [Serialising messages](https://iggy.apache.org/docs/introduction/serialising-messages.md): Choose a format for your message payloads, and send more than one kind of message to the same topic.
+  - [Architecture](https://iggy.apache.org/docs/introduction/architecture.md): Inside the Iggy server: how work is scheduled across cores, how requests are routed, and how a message reaches disk.
+  - [Quickstart](https://iggy.apache.org/docs/introduction/quickstart.md): Run the Iggy server and send and receive your first message with the Rust SDK, in one file.
+- Tutorials
+  - [An event-driven service with a consumer group](https://iggy.apache.org/docs/tutorials/event-driven-service.md): Build a small order-processing service in Python: key messages by customer, share a topic between two service instances with a consumer group, and see them take over from each other and resume.
+  - [A Grafana dashboard for the broker](https://iggy.apache.org/docs/tutorials/grafana-dashboard.md): Run an Iggy server with Prometheus and Grafana in Docker Compose, and watch the broker on a dashboard.
+- [Troubleshooting](https://iggy.apache.org/docs/troubleshooting.md): What the most common first-run failures look like, what causes them, and how to fix them.
+- Server
+  - [Introduction](https://iggy.apache.org/docs/server/introduction.md): What the Iggy server does, and where its releases and Docker images are published.
+  - [Upgrading Apache Iggy](https://iggy.apache.org/docs/server/upgrading.md): Plan a server upgrade, inspect stopped replicas and protect the data you need for recovery.
+  - [Configuration](https://iggy.apache.org/docs/server/configuration.md): The server's TOML configuration, how a file is merged over the embedded defaults, and what each section controls.
+  - [Topic Options](https://iggy.apache.org/docs/server/topic-options.md): Per-topic retention, durability, storage and read cache options, which ones an update can change, and their defaults.
+  - [Stream Options](https://iggy.apache.org/docs/server/stream-options.md): Stream names, per-stream encryption keys and server key rotation.
+  - [Storage Engine](https://iggy.apache.org/docs/server/storage-engine.md): The segmented append-only log, and how streams, topics, partitions and segments map onto files on disk.
+  - [Tiered storage and geo peers](https://iggy.apache.org/docs/server/tiered-storage.md): Configure object storage for sealed segments, shadow streams and consumer positions across datacenters.
+  - [Durability](https://iggy.apache.org/docs/server/durability.md): What a completed write guarantees, how to select topic durability, and what survives a single-node crash.
+  - [Networking](https://iggy.apache.org/docs/server/networking.md): The four transports Iggy serves simultaneously, TCP, QUIC, WebSocket and HTTP, and what each is best suited to.
+  - [Shared memory link](https://iggy.apache.org/docs/server/shared-memory-link.md): How a client on the host of the server, such as the Kafka gateway, moves from TCP to shared memory, and what the link needs.
+  - [Security](https://iggy.apache.org/docs/server/security.md): Authentication, authorization, transport encryption and encryption at rest in the Iggy server.
+  - [External Authentication](https://iggy.apache.org/docs/server/external-authentication.md): Delegate logins with unknown usernames or personal access tokens to an HTTP service that maps callers to existing Iggy accounts.
+  - [Single Sign-On](https://iggy.apache.org/docs/server/single-sign-on.md): Sign in to the embedded Web UI through any OpenID Connect provider, such as Okta, Microsoft Entra ID, Keycloak or Google.
+  - [Monitoring](https://iggy.apache.org/docs/server/monitoring.md): Scrape the server's Prometheus metrics: the token the endpoint needs, what it exports, and which metrics are worth alerting on.
+  - [Docker](https://iggy.apache.org/docs/server/docker.md): Run the Iggy server with Docker or Docker Compose.
+  - [Helm Charts](https://iggy.apache.org/docs/server/helm.md): Install Iggy on Kubernetes, add and remove replicas from a running cluster, and scale the Kafka gateway.
+  - [Testing with Iggy](https://iggy.apache.org/docs/server/testing.md): Run the Iggy Docker image from your own test suite, with examples for Rust, Python and Node.js.
+  - [Linux tuning](https://iggy.apache.org/docs/server/linux-tuning.md): Prepare Linux hosts and cloud VMs for Iggy: the build, the allocator and huge pages, writeback, storage, network and CPU placement, with measured results and experiments.
+  - [CPU placement](https://iggy.apache.org/docs/server/cpu-placement.md): Keep network interrupts and other processes off the CPUs that run Iggy shards, on Linux hosts, bare metal, AWS, Google Cloud and Azure.
+  - [Benchmarking](https://iggy.apache.org/docs/server/benchmarking.md): How Iggy is benchmarked, the tooling that ships with it, and the public dashboard for comparing results.
+- Clustering
+  - [Viewstamped Replication](https://iggy.apache.org/docs/clustering/vsr.md): How Apache Iggy replicates data across a cluster with VSR
+  - [Multi-Leader Partitions](https://iggy.apache.org/docs/clustering/multi-leader.md): How partition primaries, replication factors and client routing distribute work across Iggy nodes.
+  - [Geo topics](https://iggy.apache.org/docs/clustering/geo-topics.md): Active-active streaming across datacenters with independent logs, object storage and direct TCP replication.
+  - [Cluster Durability](https://iggy.apache.org/docs/clustering/durability.md): Quorum completion, persisted prepare history, and the failures each topic policy covers.
+  - [Deploy a Cluster](https://iggy.apache.org/docs/clustering/deploy.md): Build the binaries and run a three-node Apache Iggy cluster
+  - [Cluster Configuration](https://iggy.apache.org/docs/clustering/configuration.md): Reference for the [cluster] settings, consensus timing, and node roster
+  - [Cluster Security](https://iggy.apache.org/docs/clustering/security.md): Replica authentication, shared-secret rotation, and TLS for replica traffic
+  - [Client Failover](https://iggy.apache.org/docs/clustering/client-failover.md): Route requests to partition primaries and handle reconnects without losing an uncertain operation's identity.
+- Binary Protocol
+  - [Binary Protocol](https://iggy.apache.org/docs/binary-protocol.md): Binary protocol 0.12.2: one wire format across TCP, QUIC and WebSocket, covering both the client and replica planes.
+  - [Framing](https://iggy.apache.org/docs/binary-protocol/framing.md): The fixed 256-byte header every binary-transport message rides in, and the request, reply and eviction shapes it carries.
+  - [Connection lifecycle](https://iggy.apache.org/docs/binary-protocol/connection-lifecycle.md): How the protocol version is packed and checked, and the login-register handshake that authenticates a connection.
+  - [Commands](https://iggy.apache.org/docs/binary-protocol/commands.md): The catalog of command codes, their operation bytes, and which commands are replicated.
+  - [Shared encodings](https://iggy.apache.org/docs/binary-protocol/encodings.md): The primitives command payloads are built from: names, identifiers, consumers and the other shared encodings.
+  - [Message batches](https://iggy.apache.org/docs/binary-protocol/messages.md): The batch layout messages travel and rest in, from the 256-byte batch header down to individual message frames.
+  - [Server-to-server](https://iggy.apache.org/docs/binary-protocol/cluster.md): Replica links, consensus commands, history fences and the header layouts used by Apache Iggy, including the replica wire revision 5 handshake.
+- Gateways
+  - [Kafka Gateway](https://iggy.apache.org/docs/gateways/kafka.md): Run Kafka producers, consumers and admin clients against Iggy through the Kafka gateway.
+- Connectors
+  - [Introduction](https://iggy.apache.org/docs/connectors/introduction.md): The connector runtime: dynamically loaded source and sink plugins, how data flows through them, and what ships today.
+  - [Helm chart](https://iggy.apache.org/docs/connectors/helm.md): Install Apache Iggy Connectors on Kubernetes, supply connector files and credentials, and keep source checkpoints across upgrades.
+  - [Runtime](https://iggy.apache.org/docs/connectors/runtime.md): How the connector runtime loads plugins, resolves its configuration, and manages connector lifecycles.
+  - [SDK](https://iggy.apache.org/docs/connectors/sdk.md): The Sink and Source traits, the connector macros, and the decoders and encoders used to read and write Iggy streams.
+  - [Transforms](https://iggy.apache.org/docs/connectors/transforms.md): Mutate, filter and convert messages as they pass through the connector runtime, and how each transform is configured.
+  - [Observability](https://iggy.apache.org/docs/connectors/observability.md): Logs, Prometheus metrics, the stats endpoint, OpenTelemetry export and per-source state files for the connector runtime.
+  - Sources
+    - [Source](https://iggy.apache.org/docs/connectors/sources/source.md): What source connectors do, and the Source trait every one of them implements.
+    - [Elasticsearch Source](https://iggy.apache.org/docs/connectors/sources/elasticsearch.md): Poll documents from an Elasticsearch index into Iggy streams, incrementally when a timestamp field is configured.
+    - [InfluxDB Source](https://iggy.apache.org/docs/connectors/sources/influxdb.md): Poll InfluxDB on an interval and produce the resulting rows into an Iggy stream, on both InfluxDB V2 and V3.
+    - [MSSQL Source](https://iggy.apache.org/docs/connectors/sources/mssql.md): Stream row changes from Microsoft SQL Server into an Iggy stream through change data capture (CDC), in commit order across tables, with at-least-once delivery.
+    - [Oracle XStream Source](https://iggy.apache.org/docs/connectors/sources/oracle_xstream.md): Stream committed row changes from Oracle Database into an Iggy stream through XStream Out, with at-least-once delivery.
+    - [Postgres Source](https://iggy.apache.org/docs/connectors/sources/postgres.md): Stream rows from PostgreSQL into Iggy topics by incremental table polling or change data capture over logical replication.
+    - [Random Source](https://iggy.apache.org/docs/connectors/sources/random.md): Generate random messages into Iggy streams for testing, benchmarking and verifying a connector pipeline.
+    - [MQTT](https://iggy.apache.org/docs/connectors/sources/mqtt.md): Read MQTT subscriptions and acknowledge broker messages after Iggy accepts their batch.
+    - [HTTP Source](https://iggy.apache.org/docs/connectors/sources/http.md): Receive webhooks through authenticated HTTP paths and forward their payloads to Iggy.
+    - [Apache Fluss](https://iggy.apache.org/docs/connectors/sources/fluss.md): Read Apache Fluss tables and publish each row, or each change of a primary-key table, to an Iggy topic as a JSON message, with offsets tracked per bucket.
+    - [RabbitMQ Source](https://iggy.apache.org/docs/connectors/sources/rabbitmq.md): Read messages from a RabbitMQ queue and write them to an Iggy stream.
+  - Sinks
+    - [Sink](https://iggy.apache.org/docs/connectors/sinks/sink.md): What sink connectors do, and the Sink trait every one of them implements.
+    - [ClickHouse Sink](https://iggy.apache.org/docs/connectors/sinks/clickhouse.md): Insert messages from Iggy streams into ClickHouse tables over the HTTP interface.
+    - [Delta Lake Sink](https://iggy.apache.org/docs/connectors/sinks/delta.md): Write messages from Iggy streams into Delta Lake tables on local disk, S3, Azure Blob Storage or Google Cloud Storage.
+    - [Apache Doris Sink](https://iggy.apache.org/docs/connectors/sinks/doris.md): Load JSON messages from Iggy streams into a pre-created Apache Doris table through the Stream Load HTTP API.
+    - [Elasticsearch Sink](https://iggy.apache.org/docs/connectors/sinks/elasticsearch.md): Index messages from Iggy streams into an Elasticsearch index using the bulk API.
+    - [HTTP Sink](https://iggy.apache.org/docs/connectors/sinks/http.md): Deliver messages from Iggy streams to any HTTP endpoint, from webhooks and REST APIs to serverless functions.
+    - [Iceberg Sink](https://iggy.apache.org/docs/connectors/sinks/iceberg.md): Consume messages from Iggy topics and store them in Iceberg tables, with REST catalogs and S3-compatible storage.
+    - [InfluxDB Sink](https://iggy.apache.org/docs/connectors/sinks/influxdb.md): Write messages from Iggy streams to InfluxDB as line-protocol points, on both InfluxDB V2 and V3.
+    - [Meilisearch Sink](https://iggy.apache.org/docs/connectors/sinks/meilisearch.md): Index messages from Iggy streams as documents in a Meilisearch index through the official Rust SDK.
+    - [MongoDB Sink](https://iggy.apache.org/docs/connectors/sinks/mongodb.md): Insert messages from Iggy streams into a MongoDB collection, one document per message.
+    - [MQTT Sink](https://iggy.apache.org/docs/connectors/sinks/mqtt.md): Publish messages from Iggy streams to MQTT 3.1.1 or MQTT 5 brokers.
+    - [OpenSearch Sink](https://iggy.apache.org/docs/connectors/sinks/opensearch.md): Index messages from Iggy streams into an OpenSearch index or alias with the bulk API, at most once or at least once.
+    - [Postgres Sink](https://iggy.apache.org/docs/connectors/sinks/postgres.md): Store messages from Iggy topics in a PostgreSQL table, with optional table creation and configurable payload storage.
+    - [QuestDB Sink](https://iggy.apache.org/docs/connectors/sinks/questdb.md): Write messages from Iggy streams to QuestDB tables over QWP, QuestDB's native binary protocol.
+    - [Quickwit Sink](https://iggy.apache.org/docs/connectors/sinks/quickwit.md): Send messages from Iggy streams to a Quickwit index over HTTP, creating the index when it does not exist.
+    - [S3 Sink](https://iggy.apache.org/docs/connectors/sinks/s3.md): Write messages from Iggy streams to Amazon S3 and S3-compatible object stores such as MinIO, R2, Spaces and B2.
+    - [SQLite Sink](https://iggy.apache.org/docs/connectors/sinks/sqlite.md): Store Iggy messages in a local SQLite database.
+    - [Stdout Sink](https://iggy.apache.org/docs/connectors/sinks/stdout.md): Print messages from Iggy streams to standard output, for debugging and verifying a connector pipeline.
+    - [SurrealDB Sink](https://iggy.apache.org/docs/connectors/sinks/surrealdb.md): Write messages from Iggy streams into SurrealDB over the HTTP API, bulk inserts split by the configured batch size.
+    - [BigQuery](https://iggy.apache.org/docs/connectors/sinks/bigquery.md): Write Iggy messages to an existing BigQuery table through the Storage Write API.
+    - [RabbitMQ](https://iggy.apache.org/docs/connectors/sinks/rabbitmq.md): Send Iggy messages to RabbitMQ with the connector runtime.
+    - [Redshift](https://iggy.apache.org/docs/connectors/sinks/redshift.md): Send Iggy messages to Redshift with the connector runtime.
+    - [ScopeDB Sink](https://iggy.apache.org/docs/connectors/sinks/scopedb.md): Append Iggy messages to an existing ScopeDB table with mapped columns or raw payloads.
+- SDK
+  - [Introduction](https://iggy.apache.org/docs/sdk/introduction.md): The official Iggy client SDKs, their packages and registries, and the transports each one supports.
+  - [Connection Strings](https://iggy.apache.org/docs/sdk/connection-strings.md): The canonical reference for Iggy connection strings, covering every scheme, credential form and option.
+  - [Deferred Polling](https://iggy.apache.org/docs/sdk/deferred-polling.md): Wait for messages, read several partitions and choose when to store consumer offsets.
+  - [Idempotent Producers](https://iggy.apache.org/docs/sdk/idempotent-producers.md): Prevent duplicate appends of a retried producer batch and understand the limits of that guarantee.
+  - [Metadata Changes](https://iggy.apache.org/docs/sdk/metadata-changes.md): Follow resource and activity changes, retain a position and rebuild after history expires.
+  - [Cluster Membership](https://iggy.apache.org/docs/sdk/cluster-membership.md): Read the cluster's nodes and operations, admit a node as a learner, change the metadata voters and retry a membership change safely.
+  - [Cluster Placement](https://iggy.apache.org/docs/sdk/cluster-placement.md): Move partitions, evacuate, redistribute onto or replace a node, and assess whether a node may stop.
+  - Rust
+    - [Intro](https://iggy.apache.org/docs/sdk/rust/intro.md): The Rust SDK, the primary and most complete Iggy client, and where its source lives.
+    - [Getting started (Rust)](https://iggy.apache.org/docs/introduction/getting-started.md): A first program with the low-level Rust SDK: create a stream and topic, send messages, then poll them back.
+    - [Examples](https://iggy.apache.org/docs/sdk/rust/examples.md): The Rust SDK examples in the core repository, and how to start a server to run them against.
+    - [High-level SDK](https://iggy.apache.org/docs/sdk/rust/high-level-sdk.md): IggyProducer and IggyConsumer: batching, consumer groups and offset commits without the boilerplate.
+    - [Stream Builder](https://iggy.apache.org/docs/sdk/rust/stream-builder.md): Configure a Rust producer and consumer by stream and topic names.
+  - Python
+    - [Python SDK](https://iggy.apache.org/docs/sdk/python/intro.md): The Python SDK, a PyO3 wrapper around the Rust SDK, and how to install it.
+    - [Getting started (Python)](https://iggy.apache.org/docs/introduction/getting-started-python.md): A first program with the Python SDK: create a stream and topic, send messages, then read them back on their own and as a consumer group.
+    - [Examples](https://iggy.apache.org/docs/sdk/python/examples.md): Working Python examples from the core repository, covering connection strings, message headers and TLS.
+  - Java
+    - [Java SDK](https://iggy.apache.org/docs/sdk/java/intro.md): The Java SDK, with blocking and CompletableFuture clients over TCP, and which servers they pair with.
+    - [Examples](https://iggy.apache.org/docs/sdk/java/examples.md): Runnable Java examples from the core repository, built with Gradle, and how to start a server for them.
+    - [Apache Flink connector](https://iggy.apache.org/docs/sdk/java/flink.md): Read and write Iggy topics with Apache Flink, including Flink SQL, checkpoints and geo topics.
+  - Go
+    - [Go SDK](https://iggy.apache.org/docs/sdk/go/intro.md): The Go SDK, a blocking client speaking the VSR wire protocol over TCP, and which servers it pairs with.
+    - [Examples](https://iggy.apache.org/docs/sdk/go/examples.md): Runnable Go examples from the core repository, and how to start a server they can connect to.
+  - Node
+    - [Node.js SDK](https://iggy.apache.org/docs/sdk/node/intro.md): The Node.js and TypeScript SDK, from installation to keeping client and server versions in step.
+    - [Examples](https://iggy.apache.org/docs/sdk/node/examples.md): Build the local Node.js SDK and run its TypeScript examples.
+  - C#
+    - [C# SDK](https://iggy.apache.org/docs/sdk/csharp/intro.md): The async-first C# SDK for .NET applications over TCP and HTTP, from installation to creating a client.
+    - [Guide](https://iggy.apache.org/docs/sdk/csharp/guide.md): Client configuration and the full low-level IIggyClient API surface for the C# SDK.
+    - [High-level SDK](https://iggy.apache.org/docs/sdk/csharp/high-level-sdk.md): IggyPublisher and IggyConsumer for C#, with background batching, retries and automatic offset commits.
+    - [Examples](https://iggy.apache.org/docs/sdk/csharp/examples.md): Producer and consumer samples for the C# SDK, built on the high-level publisher and consumer.
+  - C++
+    - [C++ SDK](https://iggy.apache.org/docs/sdk/cpp/intro.md): The C++ SDK, a CXX bridge over the Rust SDK, and how to build it from source with Bazel.
+  - PHP
+    - [PHP SDK](https://iggy.apache.org/docs/sdk/php/intro.md): The experimental PHP SDK, a native extension wrapping the Rust SDK, and how to build it from source.
+  - Swift
+    - [Swift SDK](https://iggy.apache.org/docs/sdk/swift/intro.md): Use Swift concurrency to produce, read and manage Iggy resources over TCP with optional TLS.
+    - [Examples](https://iggy.apache.org/docs/sdk/swift/examples.md): Run the Swift producer and consumer from the Apache Iggy source release.
+- CLI
+  - [Iggy CLI](https://iggy.apache.org/docs/cli/start.md): Install the Iggy CLI, connect to a server, authenticate, and manage connection contexts.
+  - [Command Reference](https://iggy.apache.org/docs/cli/commands.md): Every iggy CLI command with its arguments, flags, and a runnable example
+- Web UI
+  - [Iggy Web UI](https://iggy.apache.org/docs/web_ui/start.md): The Iggy Web UI dashboard, for monitoring server health and browsing streams, topics, messages and users.
+- AI
+  - [Introduction](https://iggy.apache.org/docs/ai/introduction.md): The AI-related components of Apache Iggy: the MCP server that lets LLM applications work with a running Iggy server.
+  - [AI agent event logs](https://iggy.apache.org/docs/ai/agent-event-log.md): Record tool requests, approvals and results in Apache Iggy, then replay a session after a worker stops.
+  - [MCP Server](https://iggy.apache.org/docs/ai/mcp.md): Run and configure the Apache Iggy MCP server, including transport, Iggy credentials and TLS.
+- FAQ
+  - [FAQ](https://iggy.apache.org/docs/faq/faq.md): Common questions about Apache Iggy, including how it compares to Kafka and other message brokers.
+## Blog
+
+The ten most recent posts are listed below. See the [blog](https://iggy.apache.org/blogs/) for older posts.
+
+- [Does your Kafka client code run on Apache Iggy?](https://iggy.apache.org/blogs/2026/11/20/kafka-client-code-on-iggy.md): 2026-11-20
+- [Benchmarks you can rerun: the new Apache Iggy benchmark dashboard](https://iggy.apache.org/blogs/2026/11/19/open-benchmarks.md): 2026-11-19
+- [Use Kafka tools with Apache Iggy](https://iggy.apache.org/blogs/2026/11/10/kafka-tools-with-iggy.md): 2026-11-10
+- [Apache Iggy 0.10.0 Release](https://iggy.apache.org/blogs/2026/11/09/release-0.10.0.md): 2026-11-09
+- [Apache Iggy's migration journey to clustering powered by Viewstamped Replication (part 3)](https://iggy.apache.org/blogs/2026/10/27/vsr-clustering-part-3.md): 2026-10-27
+- [Apache Iggy's migration journey to clustering powered by Viewstamped Replication (part 2)](https://iggy.apache.org/blogs/2026/10/13/vsr-clustering-part-2.md): 2026-10-13
+- [Apache Iggy's migration journey to clustering powered by Viewstamped Replication (part 1)](https://iggy.apache.org/blogs/2026/09/28/vsr-clustering-part-1.md): 2026-09-28
+- [Apache Iggy or Apache Kafka: which problems each one is actually for](https://iggy.apache.org/blogs/2026/09/23/apache-iggy-or-apache-kafka.md): 2026-09-23
+- [Apache Iggy 0.9.0 Release](https://iggy.apache.org/blogs/2026/09/21/release-0.9.0.md): 2026-09-21
+- [Apache Iggy™ Graduates to a Top-Level Project](https://iggy.apache.org/blogs/2026/08/24/apache-iggy-top-level-project-tlp-graduation.md): 2026-08-24

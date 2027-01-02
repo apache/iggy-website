@@ -1,0 +1,11 @@
+:HL["/_next/static/chunks/1slizfewybvfs.css","style"]
+:HL["/_next/static/chunks/3wfa22sf39vcl.css","style"]
+:HL["/_next/static/chunks/0941li_rzm4qq.css","style"]
+:HL["/_next/static/media/GeistMono_Variable.p.23cu1et_81sfl.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/_next/static/media/Geist_Variable-s.p.268jyhz2b6sa1.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+5:[["children",{"s":"__PAGE__","h":160}]]
+4:[["children",{"s":{"n":"slug","t":"oc","k":"cli/commands","s":[]},"h":64,"c":"$Q5"}]]
+3:[["children",{"s":"0.9","h":32,"c":"$Q4"}]]
+2:[["children",{"s":"docs","h":96,"c":"$Q3"}]]
+1:[["children",{"s":"(archive)","h":64,"c":"$Q2"}]]
+0:{"b":"IgpctKWFsPk7O08ZPtseg","t":{"t":{"s":"","h":16,"c":"$Q1"}}}

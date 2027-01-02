@@ -1,0 +1,11 @@
+:HL["/_next/static/chunks/1slizfewybvfs.css","style"]
+:HL["/_next/static/chunks/3wfa22sf39vcl.css","style"]
+:HL["/_next/static/media/GeistMono_Variable.p.23cu1et_81sfl.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/_next/static/media/Geist_Variable-s.p.268jyhz2b6sa1.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/_next/static/chunks/17mazk-wysm8q.css","style"]
+:HL["/img/authors/piotr.png","image"]
+4:[["children",{"s":"__PAGE__","h":160}]]
+3:[["children",{"s":{"n":"slug","t":"c","k":"2025/02/10/apache-incubator","s":[]},"h":96,"c":"$Q4"}]]
+2:[["children",{"s":"blogs","h":64,"c":"$Q3"}]]
+1:[["children",{"s":"(site)","c":"$Q2"}]]
+0:{"b":"IgpctKWFsPk7O08ZPtseg","t":{"t":{"s":"","h":16,"c":"$Q1"}}}

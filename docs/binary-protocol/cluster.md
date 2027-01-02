@@ -1,0 +1,563 @@
+# Server-to-server
+
+> Replica links, consensus commands, history fences and the header layouts used by Apache Iggy, including the replica wire revision 5 handshake.
+
+Rendered page: https://iggy.apache.org/docs/binary-protocol/cluster/
+
+Source: https://github.com/apache/iggy/blob/master/docs/binary-protocol/cluster.mdx
+
+Docs version: the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors
+
+Replicas use dedicated TCP listeners and 256-byte headers. Client listeners reject replica control commands. Replicas on different server versions link only when the [release compatibility table](https://iggy.apache.org/docs/binary-protocol/cluster/#build-identity-and-release-compatibility) lists them, and it lists none yet. Run compatible server builds and use the same effective number of replica links per peer on every node.
+
+## Transport
+
+The roster supplies each node's `tcp_replica` port and literal IP address or DNS hostname. Lower replica IDs dial higher IDs. Each pair can use several links, which distribute traffic across shards. The default frame limit is 64 MiB through `message_bus.max_message_size`.
+
+Each connection starts with an eight-byte placement preamble before TLS and the replica handshake:
+
+```text
+[magic: IGRL, 4 bytes][version: u8][dialer_replica: u8][link_index: u16]
+```
+
+Version 1 opens a replica link. Version 2 opens a [join link](https://iggy.apache.org/docs/binary-protocol/cluster/#join-link), with the dialer and link bytes zero, and a build without join links refuses it. The preamble selects a shard and is not authentication. ReplicaHello repeats the peer and link identity and supplies the link count. The acceptor rejects a mismatch. With authentication enabled, placement fields participate in the handshake MAC. Shard counts can differ between nodes.
+
+## Handshake
+
+ReplicaHello, ReplicaChallenge and ReplicaFinish establish the connection. `[cluster.auth]` enables the shared-key BLAKE3 MAC. `[cluster.tls]` encrypts traffic with TLS 1.3 and ALPN `iggy-replica`. TLS requires replica authentication. See [Cluster security](https://iggy.apache.org/docs/clustering/security.md) for configuration and key rotation.
+
+### Build identity and release compatibility
+
+ReplicaHello, an accepted ReplicaChallenge and ReplicaFinish carry a 32-byte build identity at zero-based header bytes 193 to 224 inclusive. It is a BLAKE3 hash of the client protocol version, the replica wire revision, the server release and the storage format marker. A node also computes the identity of every release that its row of the release compatibility table lists, with its own protocol version, wire revision and storage marker.
+
+A ReplicaHello carries the identity of the dialer in its header. Before replica wire revision 5, the dialer sends a header-only ReplicaHello. Starting with revision 5, the body carries one 32-byte identity for each release the dialer lists, up to 128 identities. The acceptor closes an oversized frame before reading its body and rejects a partial identity with `IncompatibleBuild`.
+
+The acceptor selects the identity of the link. It selects the identity of the dialer when that is its own or one it lists. It selects its own when the hello body contains it. Otherwise it answers with a ReplicaChallenge of status `IncompatibleBuild` (6).
+
+An accepted ReplicaChallenge and ReplicaFinish carry the selected identity and have no body. When authentication is enabled, both MACs cover that identity and the BLAKE3 hash of the complete ReplicaHello frame. The dialer closes the link when the challenge carries an identity that is neither its own nor one it lists.
+
+A node can admit a later release that explicitly lists it. The table is compiled into the server and ships empty. See [Release compatibility](https://iggy.apache.org/docs/server/upgrading/#release-compatibility).
+
+### Join link
+
+A node admitted outside the static roster binds its disk to its admission over a join link to a seed. Shard 0 of the seed serves the link itself, answers one bind request and closes it, so it never becomes a replica link. A seed serves at most four join links at a time and drops the others. With `[cluster.tls]` the link runs inside TLS after the preamble, and the joiner checks that the seed's certificate names the configured seed host. Integers are little-endian.
+
+The joiner's ReplicaHello carries replica byte 255 and, as on a replica link, its nonce, build identity and heartbeat timings. Its body starts with a 32-byte JoinHello block, followed by the build identities the joiner lists:
+
+```text
+[operation_id: u64][storage_incarnation: u128][reserved: 8 bytes, zero]
+```
+
+The seed answers a body shorter than the block, or one with a nonzero reserved byte, with status `IncompatibleBuild` (6). A seed without replica authentication answers with status `JoinRequiresAuth` (10), and a hello without a nonce is closed without an answer. Both handshake MACs bind the link placement as zero, the dialer id 255 and, after the channel binding, a mode byte 1 followed by `operation_id` and `storage_incarnation`.
+
+On subsequent replica links involving an admitted node, each MAC includes mode byte 2 followed by the dialer and acceptor storage incarnations, in that order, as little-endian 128-bit integers. A static endpoint contributes zero. The acceptor replies with `JoinRequiresAuth` (10) if replica authentication is disabled.
+
+The joiner sends its admission secret only after the seed's MAC verified, and the seed reads it only after the joiner's ReplicaFinish verified. Then the joiner sends one bind request and the seed one answer, each in a frame:
+
+```text
+[length: u32][body: length bytes][mac: 32 bytes]
+```
+
+The frame MAC is a keyed BLAKE3 hash under the replica authentication key of the tag `apache-iggy replica-join frame v1`, the handshake transcript, a direction byte (1 from the joiner, 2 from the seed), the body length as a u64 and the body. The bind request body occupies at most 290 bytes.
+
+```text
+[secret: 32 bytes][slot: u8][endpoint: variable]
+```
+
+An IP endpoint is `[family: u8][address: 16 bytes][port: u16]` with family 4 or 6. An IPv4 address fills the first four bytes and leaves the rest zero. A DNS endpoint is `[0: u8][length: u8][name: ASCII bytes][port: u16]`. Names occupy 1 to 253 bytes. The port must be nonzero. `slot` is the joiner's `--replica-id`. The operation and the storage incarnation come from the JoinHello block.
+
+The answer body starts with a kind byte. Kind 0 means the binding is not committed yet, has no further bytes, and the joiner asks again later. Kind 2 is a refusal followed by a reason byte: 1 unknown operation, 2 secret mismatch, 3 operation bound to another disk, 4 expired, 5 cancelled, 6 the seed cannot decide admissions now, 7 endpoint mismatch, 8 slot mismatch followed by the slot the operation reserved, and 9 a disk that the slot released before. Kind 1 accepts the binding:
+
+```text
+[slot: u8][endpoint: variable][directory_revision: u64][member_count: u8][members]
+```
+
+Each member is `[slot: u8][storage_incarnation: u128][endpoint: variable]`. A kind 1 answer lists up to 32 distinct slots and occupies at most 9036 bytes. Once the metadata voters change, kind 3 appends the released roster slot mask (u32, bit per slot), configuration epoch (u64), voter count (u8), one record per ordered voter, and the original formation as a JSON array. Each voter record contains the slot, disk identity, replica endpoint, a one-byte certificate presence flag and a 32-byte SHA-256 digest. The digest is zero when the flag is zero.
+
+A node that already holds its slot sends the same request with operation 0 and a zero secret to learn where it stands. If a voter change removed its disk, the deciding metadata primary answers with kind 4 followed by the evidence of the change. If the disk still holds its slot after the metadata voters changed, any seed answers with kind 3 and the current voters, leaving out the asking node. Any other disk is refused.
+
+## Command discriminants
+
+The `command` byte is at offset 60. This is the complete registry, including client commands:
+
+| Value | Command |
+| --- | --- |
+| 0 | `Reserved` |
+| 1 | `Ping` |
+| 2 | `Pong` |
+| 3 | `PingClient` |
+| 4 | `PongClient` |
+| 5 | `Request` |
+| 6 | `Prepare` |
+| 7 | `PrepareOk` |
+| 8 | `Reply` |
+| 9 | `Commit` |
+| 10 | `StartViewChange` |
+| 11 | `DoViewChange` |
+| 12 | `StartView` |
+| 13 | `Eviction` |
+| 14 | `ReplicaHello` |
+| 15 | `ReplicaChallenge` |
+| 16 | `ReplicaFinish` |
+| 17 | `RequestStartView` |
+| 18 | `RequestPrepares` |
+| 19 | `RepairPrepare` |
+| 20 | `RepairDone` |
+| 21 | `RangeEvicted` |
+| 22 | `RequestStateTransfer` |
+| 23 | `StateTransferTarget` |
+| 24 | `RequestStateChunk` |
+| 25 | `StateChunk` |
+| 26 | `ForwardRegister` |
+| 27 | `ForwardRegisterResult` |
+| 28 | `ForwardLogout` |
+| 29 | `ForwardLogoutResult` |
+| 30 | `ConsumerSessionHeartbeat` |
+| 31 | `SessionRetirementProgress` |
+| 32 | `ForwardCompletion` |
+| 33 | `PrimaryRebalance` |
+| 34 | `SegmentDelete` |
+| 35 | `CommitReply` |
+| 36 | `PrepareProgress` |
+| 37 | `ActivationReadiness` |
+
+Reserved and unused ping/pong forms do not establish a session. Reply and Eviction are client-bound and rejected on replica ingress. A replica Request uses the internal routed-request header, including its group and metadata watermark.
+
+## Consensus and history
+
+The metadata group orders resources, users and sessions. Every partition has its own group for messages and offsets. The `group` field identifies the target. The metadata group uses `1 << 63`, while partition groups use packed stream, topic and partition IDs.
+
+Prepare carries an operation and its body. PrepareOk acknowledges the required replication and persistence work. Commit broadcasts the commit point and a liveness token. CommitReply proves that peers still respond. A primary that cannot reach a quorum relinquishes leadership.
+
+StartViewChange, DoViewChange and StartView establish a new view. The DoViewChange `flags` byte defines four bits, and a receiver drops a vote with any other bit set.
+
+Bit 0 marks a log that may lack writes its sender acknowledged before a restart, so a replica without proven history cannot vote as an authoritative empty log. Such a vote adds the bodies it can serve to the merge and never counts as a nack. Bit 1 marks a vote built from the sender's own journal. A replica barred from electing answers with a vote that carries no log and leaves bit 1 clear. For persisted partitions, the merge limits how many placeholders can hide an acknowledged operation.
+
+Bit 2 marks a copy with no initialization record on a disk known to predate the partition. Bit 3 marks a missing copy whose disk may have replaced an earlier one. A sender sets at most one of these bits.
+
+Each unmarked placeholder can hide an acknowledger. Among marked placeholders the merge counts all bit 3 senders, or one bit 2 sender if no bit 3 sender reported. The total must stay below the replication quorum when the merge needs every voter.
+
+`incarnation` carries the sender's per-boot incarnation, and a receiver counts a vote only from the incarnation it registered for the sender. RequestStartView probes for the current view after recovery.
+
+Partition incarnation fields fence an old partition history. Consumer ownership generations separately fence old group members. PrimaryRebalance moves a partition primary under metadata coordination. PrepareProgress lets a slow replica report received, held and committed progress while it catches up.
+
+## Frame integrity
+
+Replica control frames use an XxHash3-64 frame seal widened to u128. Prepare and RepairPrepare use a prepare identity hash, and a parent identity links the history. The prepare identity covers the body seal. Server 0.10.1-edge.17 writes sealed message prepares on revisions 27 and 30. Both revisions also read older message prepares with a zero body seal.
+
+For a whole batch, the seal covers the batch header and each stored message checksum in order. The sender checks each message at admission. Receivers and journal recovery check each message against its stored checksum.
+
+A linked import keeps its source offsets and timestamp in the seal. A local send sets the base offset, base timestamp, linked flags, gap start and batch checksum to zero for the seal. The batch checksum covers the stamped fields. A placed batch stores zero in that field and uses a separate placement checksum over the stamped header and placement data. The seal covers the placement data but excludes the placement checksum.
+
+The prepare identity covers the whole header except `checksum`, `view` and `configuration_epoch`, so a prepare keeps its identity when a later view or configuration re-sends it. These unkeyed hashes detect corruption, not a malicious peer. Authentication and TLS provide separate protection.
+
+## Header layouts
+
+Every header begins with the common 128-byte frame prefix shown in [Framing](https://iggy.apache.org/docs/binary-protocol/framing.md). The tables below list the remaining fields in wire order. Multi-byte integers are little-endian. Reserved fields are not extension space for clients. RepairPrepare uses the PrepareHeader layout with its repair command value.
+
+Every header below except CommitHeader, CommitReplyHeader and the forwarding headers carries `configuration_epoch` in the last 8 bytes of the frame prefix. It is the configuration epoch of the sender's group, 0 for a static roster. Client headers keep these bytes reserved and zero.
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 120 | 8 | `configuration_epoch` |
+
+### PrepareHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 16 | `client` |
+| 144 | 16 | `parent` |
+| 160 | 16 | `request_checksum` |
+| 176 | 8 | `op` |
+| 184 | 8 | `commit` |
+| 192 | 8 | `timestamp` |
+| 200 | 8 | `request` |
+| 208 | 1 | `operation` |
+| 209 | 7 | `operation_padding` |
+| 216 | 8 | `group` |
+| 224 | 4 | `user_id` |
+| 228 | 4 | `retry_capacity` |
+| 232 | 8 | `partition_incarnation` |
+| 240 | 8 | `reserved` |
+| 248 | 8 | `session` |
+
+### PrepareOkHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 16 | `parent` |
+| 144 | 16 | `prepare_checksum` |
+| 160 | 8 | `op` |
+| 168 | 8 | `commit` |
+| 176 | 8 | `timestamp` |
+| 184 | 8 | `request` |
+| 192 | 1 | `operation` |
+| 193 | 7 | `operation_padding` |
+| 200 | 8 | `group` |
+| 208 | 48 | `reserved` |
+
+### CommitHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 4 | `entry_count` |
+| 132 | 124 | `reserved` |
+
+The body holds `entry_count` entries, one per group. Each batched `CommitEntry` is 48 bytes. Offsets are relative to the start of the entry.
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 0 | 8 | Group |
+| 8 | 8 | Partition incarnation |
+| 16 | 8 | Commit |
+| 24 | 8 | Monotonic heartbeat timestamp |
+| 32 | 4 | View |
+| 36 | 1 | Heartbeat state |
+| 37 | 1 | Sender's member index |
+| 38 | 2 | Reserved, zero |
+| 40 | 8 | Configuration epoch |
+
+Heartbeat state 0 is a busy heartbeat, 1 an idle heartbeat and 2 a Commit sent right after the commit point moved. The configuration epoch is the sender's group epoch, 0 for a static roster.
+
+### CommitReplyHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 4 | `entry_count` |
+| 132 | 124 | `reserved` |
+
+Each batched `CommitReplyEntry` is 40 bytes. Offsets are relative to the start of the entry.
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 0 | 8 | Group |
+| 8 | 8 | Partition incarnation |
+| 16 | 8 | Monotonic heartbeat timestamp |
+| 24 | 4 | View |
+| 28 | 1 | Sender's member index |
+| 29 | 1 | Flags |
+| 30 | 2 | Reserved, zero |
+| 32 | 8 | Configuration epoch |
+
+Bit 0 (`STORAGE_RECOVERING`) excludes the sender from handoff. Bit 1 (`ACKS_FENCED`) excludes it from the write quorum of the partition in the reply, and a leaving or overloaded primary does not hand that partition to it. The sender can still take other partitions. Bit 2 (`LEAVING`) declines a primary handoff, including during overload or primary probation. Bit 3 (`COPY_UNAVAILABLE`) excludes a partition copy from in-sync reports while it lacks known commits, needs repair or transfer, or its node is shutting down. Bits 2 and 3 allow the reply to count toward write quorum unless bit 1 is set. Receivers reject unknown bits.
+
+### PrepareProgressHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 8 | `nonce` |
+| 136 | 8 | `group` |
+| 144 | 8 | `partition_incarnation` |
+| 152 | 8 | `observed_op` |
+| 160 | 8 | `received_op` |
+| 168 | 8 | `held_op` |
+| 176 | 8 | `commit_op` |
+| 184 | 1 | `kind` |
+| 185 | 1 | `ready` |
+| 186 | 1 | `recovery_flags` |
+| 187 | 5 | `reserved` |
+| 192 | 16 | `incarnation` |
+| 208 | 4 | `retired_nodes` |
+| 212 | 44 | `reserved` |
+
+Kinds 0 and 1 carry a replication progress probe and reply. During a partition move, a learner sends kind 1 with `replica = 255` to report staging readiness to the source primary, both unsolicited (`nonce = 0`) and in answer to a source primary's kind 0 probe (echoing `nonce` and the active move `operation_id` in `observed_op`).
+A learner answers a kind 0 probe only when `observed_op` names an active move for that partition, incarnation, source epoch and learner node.
+The source counts an unsolicited `ready = 1` report (`nonce = 0`) only after the learner has answered one of its kind 0 probes on the same replica link and view, or when confirming the locally committed cut operation on the current replica link after sealing. Before that it drops unsolicited `ready = 1` reports, so a learner that only sends unsolicited reports never stages.
+When ready, it sets `ready = 1` and sets both `held_op` and `received_op` to the last operation it has applied and made durable, which can be zero for an empty history. When it is not ready or loses its copy, it withdraws readiness with `replica = 255`, `ready = 0`, `held_op = 0` and `received_op = 0`.
+
+Kinds 2 and 3 carry a storage recovery probe and reply. For storage recovery, `nonce` and `observed_op` contain the low and high halves of the requester's fresh 128-bit challenge. A voter replies with its durable view and sets `ready` when its storage is trusted. The requester counts each other voter once for its own group and partition incarnation.
+
+A mounted sender uses its nonzero boot `incarnation`. A refused copy answers with a stable nonzero incarnation for that copy, its verified durable view (at least the creation view) or the creation view when the record cannot be trusted, `ready = 0` and only bit 1 set. It counts as a responder and may still hold history.
+
+A recovery reply sets bit 0 of `recovery_flags` for a missing copy on a disk known to predate the partition, or bit 2 for a missing copy on a possible replacement disk. Bit 1 independently indicates that the sender cannot serve its history yet. The receiver rejects unknown bits.
+
+A partition can elect with an empty history after every voter reports a missing copy and the number of possible replacement disks stays below the replication quorum. `received_op`, `held_op` and `commit_op` are zero in a recovery frame, and `recovery_flags`, `incarnation` and `retired_nodes` are zero in kinds 0 and 1. In a recovery frame `retired_nodes` is a bitmask of node ids: in a metadata probe the nodes it asks the receiver to retire as lost, in a reply the nodes its sender retired.
+
+On wire revisions 30 and 31, kinds 4 and 5 check a singleton partition learner before cut.
+Server 0.10.1-edge.16 also used these kinds on revisions 24, 25 and 27 through 29. The primary puts the durable operation in `commit_op`, the reserved append offset in `observed_op`, and a fresh challenge in `nonce`. The learner echoes those values with `replica = 255` and `ready = 1` only after that position is durable. All of these builds except edge.16 revision 24 also put the committed next offset in `held_op` and the preceding sealed segment's start plus one in `received_op`.
+Zero in `received_op` means no retained predecessor. The learner checks its applied op, committed frontier, marked WAL cursor, reservation ceiling and adjacent segment bounds before replying. A mismatched learner at the same op requests a fresh snapshot. The reply proves these fields on the bound learner disk. These frames do not count as voter acknowledgements.
+
+### StartViewChangeHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 8 | `group` |
+| 136 | 8 | `partition_incarnation` |
+| 144 | 112 | `reserved` |
+
+### DoViewChangeHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 8 | `op` |
+| 136 | 8 | `commit` |
+| 144 | 8 | `group` |
+| 152 | 4 | `log_view` |
+| 156 | 1 | `flags` |
+| 157 | 3 | `reserved` |
+| 160 | 16 | `incarnation` |
+| 176 | 40 | `reserved` |
+| 216 | 8 | `partition_incarnation` |
+| 224 | 16 | `nack_bitset` |
+| 240 | 16 | `present_bitset` |
+
+### StartViewHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 8 | `op` |
+| 136 | 8 | `commit` |
+| 144 | 8 | `group` |
+| 152 | 8 | `partition_incarnation` |
+| 160 | 80 | `reserved` |
+| 240 | 16 | `incarnation` |
+
+### RequestStartViewHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 8 | `group` |
+| 136 | 8 | `partition_incarnation` |
+| 144 | 96 | `reserved` |
+| 240 | 16 | `incarnation` |
+
+### RequestPreparesHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 16 | `nonce` |
+| 144 | 8 | `from_op` |
+| 152 | 8 | `to_op` |
+| 160 | 8 | `group` |
+| 168 | 8 | `partition_incarnation` |
+| 176 | 80 | `reserved` |
+
+### RepairRangeReplyHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 16 | `nonce` |
+| 144 | 8 | `op` |
+| 152 | 8 | `group` |
+| 160 | 8 | `partition_incarnation` |
+| 168 | 88 | `reserved` |
+
+### RequestStateTransferHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 16 | `nonce` |
+| 144 | 8 | `group` |
+| 152 | 8 | `partition_incarnation` |
+| 160 | 96 | `reserved` |
+
+### StateTransferTargetHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 16 | `nonce` |
+| 144 | 8 | `commit_op` |
+| 152 | 8 | `group` |
+| 160 | 1 | `available` |
+| 161 | 1 | `unavailable_transient` |
+| 162 | 6 | `reserved_alignment` |
+| 168 | 8 | `commit_max` |
+| 176 | 8 | `partition_incarnation` |
+| 184 | 72 | `reserved` |
+
+### RequestStateChunkHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 16 | `nonce` |
+| 144 | 8 | `offset` |
+| 152 | 8 | `group` |
+| 160 | 4 | `len` |
+| 164 | 4 | `artifact` |
+| 168 | 8 | `partition_incarnation` |
+| 176 | 80 | `reserved` |
+
+### StateChunkHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 16 | `nonce` |
+| 144 | 8 | `offset` |
+| 152 | 8 | `group` |
+| 160 | 4 | `artifact` |
+| 164 | 84 | `reserved` |
+| 248 | 8 | `partition_incarnation` |
+
+### ForwardRegisterHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 16 | `client` |
+| 144 | 16 | `nonce` |
+| 160 | 4 | `user_id` |
+| 164 | 92 | `reserved` |
+
+### ForwardRegisterResultHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 16 | `nonce` |
+| 144 | 16 | `client` |
+| 160 | 8 | `epoch` |
+| 168 | 8 | `watermark` |
+| 176 | 79 | `reserved` |
+| 255 | 1 | `outcome` |
+
+### ForwardLogoutHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 16 | `client` |
+| 144 | 16 | `nonce` |
+| 160 | 8 | `session` |
+| 168 | 8 | `request` |
+| 176 | 80 | `reserved` |
+
+### ForwardLogoutResultHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 16 | `nonce` |
+| 144 | 16 | `client` |
+| 160 | 8 | `commit` |
+| 168 | 87 | `reserved` |
+| 255 | 1 | `outcome` |
+
+### ForwardCompletionHeader
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 128 | 2 | `reporter` |
+| 130 | 1 | `operation` |
+| 131 | 125 | `reserved` |
+
+## Repair and state transfer
+
+RequestPrepares asks for a retained operation range. RepairPrepare sends the original prepares. RepairDone terminates the stream, and RangeEvicted reports history that is no longer retained. Requests are bounded by `repair_chunk_max` and the peer queue capacity.
+
+A metadata voter or learner behind a configuration cut can request its next source operation from a node that entered a newer epoch, even one that its own configuration does not name. For that single operation the donor returns the full source prepare in the body of a sealed RepairDone, identifying the sender and request nonce. The receiver verifies the source epoch, contiguous op and parent identity before journal replay.
+
+State transfer handles larger gaps. RequestStateTransfer obtains a manifest, then RequestStateChunk and StateChunk transfer artifacts. The receiver checks each complete artifact against its manifest length and checksum before using it. The manifest has magic `ISM1`, a u32 entry count, a u8 entry length and a trailing XxHash3-64 checksum. Entries contain kind, frontier, length and checksum.
+
+Server 0.10.0 uses replica wire revision 1, writes metadata snapshot format 15, reads formats 14 and 15, and transfers the client table as `ICT5`. Server 0.10.1-edge.2 builds use revisions 4, 5, 6 and 7. Server 0.10.1-edge.3 builds use revisions 8, 9 and 10. Server 0.10.1-edge.4 builds use revisions 12 through 17. Servers 0.10.1-edge.9 and 0.10.1-edge.10 use revision 17. Server 0.10.1-edge.11 and 0.10.1-edge.12 use revision 18.
+
+Server 0.10.1-edge.13 adds migration support on revision 19. Server 0.10.1-edge.14 uses revision 20. Server 0.10.1-edge.15 uses revision 21. Server 0.10.1-edge.16 builds use revisions 22 through 29. Server 0.10.1-edge.17 builds use revisions 27, 28, 30, 31 and 32. Server 0.10.1-edge.18 uses revision 33. Server 0.10.1-edge.19 uses revision 34. Server 0.10.1-edge.20 builds use revisions 35 and 36. Check both the server release and the wire revision.
+
+No build uses revision 11. It was reserved for the `geo_link` change, which landed after 12 as revision 13.
+
+Revision 30 combines the edge.17 batch seal with the edge.16 first-offset truncate, populated gap proofs and local expiry transfer. It uses the formats below. Upgrading from either development line requires a [coordinated restart](https://iggy.apache.org/docs/server/upgrading/#upgrade-to-replica-wire-revision-30).
+
+Revision 33 uses the formats below. Revisions 30 through 32 use them too, apart from `ICO1` version 18.
+
+| Kind | Artifact | Current format |
+| --- | --- | --- |
+| 0 | Metadata snapshot | MessagePack version 25 for ordinary state, 28 with move or membership transition records, 29 after activation, 30 with a migration record, and 31 with a released disk. Readers accept 21 through 31 |
+| 1 | Client table | `ICT6` |
+| 2 | Segment log | Canonical batch records |
+| 3 | Consumer offsets and partition state | `ICO1` version 9 for ordinary state, 11 with handover state, 12 after activation, 13 for a reserved tail without retained history, 14 for a reserved tail after a sealed predecessor, and 15 when the transfer includes explicit predecessor anchors between populated segments. Version 16 carries local expiry for an empty non-tiered singleton with or without a reserved tail. Version 17 records a nonzero first expired offset. Version 18 carries the link generation of a peer's position, as the revision and the view of the shadow partition, with or without the reserved tail of version 13 or 14, and versions 15, 16 and 17 can wrap it. A retry checkpoint never carries version 18. Readers accept 8 through 18 |
+| 4 | Segment chain | The `remote.chain` of a tiered partition, reduced to its trim point, the records needed for the offered history, and the `Advanced` records that travel with them: one for each segment whose bytes the transfer carries and that an advance confirmed, one for each advance that waits for its segment to seal, one for each advance that contradicts a live segment, and each applied advance the chain did not record yet. A local seal is included only if its end offset is below the offered `next_offset`. The artifact frontier is the offer's `commit_op` |
+| 5 | Metadata stream segment | The payload of one segment file that the snapshot lists, with the segment id as its frontier |
+
+Revision 26 branches from revision 23. A `SegmentDelete` reply of kind 3 identifies a sealed segment ending at zero. A `Resolved` reply with offset zero still identifies an empty result.
+
+A replicated `TruncatePartition` body has four valid suffix encodings after its offset.
+
+| Suffix length | Encoding | Apply behavior |
+| --- | --- | --- |
+| 0 | No suffix | Existing unguarded request |
+| 1 | Marker byte `1` | Rejected because the history guard is absent |
+| 8 | Little-endian 64-bit history guard | Existing guarded request |
+| 9 | History guard followed by byte `1` | Requires offset zero and the matching partition history |
+
+Unmarked client truncates at zero replay as no-ops. A guarded retention truncate at zero still covers the first offset. Other suffix lengths or marker values fail decoding. See [Upgrading](https://iggy.apache.org/docs/server/upgrading/#upgrade-from-replica-wire-revision-23-to-26).
+
+Revision 33 branches from revision 32. It adds the `geo_link` trim point, partition command kind 17 of machine 9, and the link generation of an external group's offset, the pair of the revision and the view of the shadow partition that stored it, which offsets artifact version 18 carries. Revision 32 refuses that command and reads no version 18. A server on client protocol 0.12.8 or later commits `HistoryUnavailable` for the `CreateConsumerGroup` of a link group that names another revision of its topic, where an earlier server creates the group. See [Upgrading](https://iggy.apache.org/docs/server/upgrading/#upgrade-from-replica-wire-revision-32-to-33).
+
+Version 18 follows `next_offset` with a reservation kind byte: 0 for none, 1 for the little-endian u64 reserved append position of version 13, and 2 for that position followed by the u64 start of the sealed predecessor, as in version 14. After the external group offsets come a nonzero little-endian u32 count of link generations and, ascending by group id, a u32 group id, a u64 revision and a u32 view for each. Every generation names an external group of the artifact. Version 18 names no activation. An offer or checkpoint without link generations keeps versions 9 through 14, so a build before revision 33 reads it as before. Versions 15, 16 and 17 accept inner layout 18, and versions 16 and 17 refuse it with the reserved tail of version 14, as they refuse inner layout 14.
+
+Revision 34 branches from revision 33 and keeps its artifact formats. The command that moves a shadow partition to a newer peer manifest can name the cluster that wrote it and can drop segments from the end of the shadow's log, when an origin recovery replaced them. Revision 33 refuses such a command. After such a drop, the state of the shadow's peer manifests in kind 3 leads the committed manifest with the magic `IGGYPMR1` and the end of the log before the drop, a little-endian u64, until a later manifest reaches that end. Revision 33 cannot restore that state. See [Upgrading](https://iggy.apache.org/docs/server/upgrading/#upgrade-from-replica-wire-revision-33-to-34).
+
+Revision 35 branches from revision 34 and keeps its formats. A voter reports the first offset it still holds after local retention in a `ReportClusterTransition` of kind 39, `RetentionStart`, with the body `[namespace:8][incarnation:8][configuration_epoch:8][node:1][start_offset:8][metadata_op:8]`. `metadata_op` is the metadata op the voter had applied when it read the start. Once every voter of a partition has reported under its committed configuration and then repeated its start, the metadata primary commits a retention truncation up to the offset below the lowest reported start. A repeat counts only when its voter had applied the op at which the primary opened the floor, which comes after the latest op at which a voter's start appeared or fell. A start at or below the first offset that the committed floor keeps retracts the voter's earlier report. A voter sends one before a state transfer installs its history. The report carries no snapshot state. Revision 34 and earlier builds cannot decode it. The metadata primary commits a new `BeginMigration` as `ManageCluster` action kind 28, `BeginUntrimmedMigration`, with the same body. Kind 28 also refuses a topic with a finite message expiry or size limit. A `BeginMigration` already in the journal replays with its original result. See [Upgrading](https://iggy.apache.org/docs/server/upgrading/#upgrade-from-replica-wire-revision-34-to-35).
+
+Revision 36 branches from revision 35 and keeps its storage formats. During a partition move, the source primary sends a kind 0 `PrepareProgress` probe with the move's `operation_id` in `observed_op` and a fresh `nonce`. The learner answers only for its active move and echoes both fields. If the learner loses readiness, it withdraws its report with `ready = 0`. Revisions 35 and 36 refuse replica links in both directions. See [Upgrading](https://iggy.apache.org/docs/server/upgrading/#upgrade-from-replica-wire-revision-35-to-36).
+
+On edge.17, revision 28 sets bit 15 of the row count in `NOTE_GEO_POSITIONS` and `ADOPT_GEO_POSITIONS`.
+Bit 14 on adoptions reserves active entries for returning local readers even when the forgotten list is
+full. A `Forget` note removes a confirmed ended position. Partition transfer uses `GeoPositions` snapshot
+version 3 when it carries forgotten records. New replica prepares for `StoreConsumerOffset` and
+`DeleteConsumerOffset` prefix the request with `0xff` before appending the owner generation. At commit a
+store clears a stale base when the requested offset matches it, and a delete resets the adopted position.
+Unmarked operations keep their original replay rules. See
+[Upgrading](https://iggy.apache.org/docs/server/upgrading/#upgrade-from-replica-wire-revision-27-to-28).
+
+On edge.17, revision 27 adds the batch seal to the prepare identity and uses revision 26's transfer formats. The edge.16 builds cannot replay sealed message prepares. See [Upgrading](https://iggy.apache.org/docs/server/upgrading/#upgrade-from-replica-wire-revision-26-to-27).
+
+Revision 23 keeps the transfer formats of revision 22. It flags new `ShadowTopic` follow operations so replicas reject updates after an origin retires. Revision 22 refuses these entries. See [Upgrading](https://iggy.apache.org/docs/server/upgrading/#upgrade-from-replica-wire-revision-22-to-23).
+
+Revision 24 adds offsets artifact version 13. Its reserved append position follows the committed `next_offset` as a little-endian u64. When it is present, the transfer carries no segment data and its trim covers only the committed frontier.
+
+Revision 25 adds offsets artifact version 14. It appends the little-endian u64 start of the sealed
+predecessor immediately after the reserved position. Its end is `next_offset - 1`. When building the
+offer, the source checks both bounds and the reserved position against the on-disk anchor. The receiver
+checks the last staged log or verified remote record and persists the anchor before publishing the empty
+tail. A restarted singleton at op zero can offer version 13 when its marked WAL proves empty genesis and
+its superblock covers that cursor. Partition checkpoints retain their previous formats.
+
+On edge.16, revision 27 uses offsets artifact version 15 when a transfer carries anchors between
+populated segments. After `ICO1` and the version byte comes one byte selecting the inner layout (9, 11,
+12, 13 or 14), followed by a nonzero little-endian u32 anchor count. Each 40-byte record stores
+`IGGYANCH`, the planted start, the sealed start and end, and the record checksum. Records are ordered by
+planted start. The inner offsets body follows the last record. Offers without these gaps and on-disk
+receipt checkpoints keep their existing layouts.
+
+The edge.16 expiry-transfer build of revision 28 adds transfer-only offsets artifact version 16. Another edge.16/28 build combined v15 gap anchors with the first-offset truncate and cannot read v16. Revision 29 supports both histories. An empty non-tiered singleton sends its local expiry record when its sole empty segment starts at the committed frontier or at its WAL-backed reservation.
+
+```text
+ICO1 | 16 (u8) | inner layout (u8) | 40-byte local expiry record | inner body | outer checksum (u64 LE)
+```
+
+The record starts with the eight bytes `IGGYEXPR`. The next four fields are the raw partition group, `created_revision`, `expired_through` and the record checksum, each a little-endian u64. Inner layout 9, 11 or 12 carries the ordinary, handover or activated body respectively. Layout 13 adds the reserved append position after `next_offset`. The trailing checksum covers the header, layout selector, record and body.
+
+The raw group and `created_revision` must match the partition. The body must have a nonzero `next_offset` with `expired_through == next_offset - 1`. The receiver rejects v16 alongside staged segment logs or a segment chain.
+
+The receiver installs the record as `local.expiry` even when the first idle move has no reservation. If a
+later restart consumes a lease at the same committed frontier, the next move can still prove why the old
+messages are gone. When v16 also carries a reservation, the receiver records the verified pair of
+committed frontier and planted start in `local.expiry-reservation`. Later retention can cross that exact
+unused range after expiring the first batch written at the planted start. The record names no sealed
+predecessor. Receipt checkpoints keep their existing layout.
+
+Starting in revision 31, offers use offsets artifact version 17 when the expiry range starts above zero. It uses the same inner layouts.
+The 48-byte record starts with `IGGYEXRG`. It places a little-endian u64 first expired offset between `created_revision` and `expired_through`. It requires `0 < first_expired <= expired_through`. The receiver checks both ends against its local messages.
+Any matching log or batch that starts before the range or ends after it prevents replacement. The on-disk record uses the same format. Receipt checkpoints keep their existing layout.
+
+A donor with no matching record and no reservation may still send its legacy offsets body. An empty receiver may install it and keep its own matching record. The receiver checks its segments, resident messages and unreplayed WAL batches belonging to the snapshot. It refuses to erase those messages without expiry evidence. A reserved non-genesis tail with no retained predecessor or tiered trim requires the matching record.
+
+Revision 22 adds four `ReportClusterTransition` kinds that the metadata primary proposes. The body of kinds 35 and 36 is the kind followed by a u64 `operation_id`. Kind 35 releases the donors that an abandoned move retains for a partition that is gone. Kind 36 drops a closed metadata voter change from a full history. The body of kinds 37 and 38 is the kind followed by a u8 `node` and a u128 `incarnation`. Kind 37 records a disk that its slot released for good. Kind 38 drops the store duty release of a node whose evacuation was cancelled. The metadata snapshot lists the disks of kind 37 in a trailing field, which it writes only when there is one. A learner that restarted on its disk also sets bit 126 of the nonce in its `PrimaryRebalance` answer to a voter readiness probe. Revision 21 cannot decode the new kinds. See [Upgrading](https://iggy.apache.org/docs/server/upgrading/#upgrade-from-replica-wire-revision-21-to-22).
+
+Revision 21 keeps the formats of revision 20. A node that receives a partition copy now confirms its durable applied prefix to the source, and the source cuts only after that. Earlier builds never send this confirmation. See [Upgrading](https://iggy.apache.org/docs/server/upgrading/#upgrade-from-replica-wire-revision-18-to-21).
+
+Revision 20 adds move abandonment, deadline aborts, producer state in import fences and signed preparation on top of revision 19 migration records and partition seals. See [Upgrading](https://iggy.apache.org/docs/server/upgrading/#upgrade-from-replica-wire-revision-18-to-21).
+
+Revision 18 adds bit 3 to the `CommitReplyEntry` flags. Revision 17 rejects that bit. The two revisions keep the same transfer formats and require a [coordinated restart](https://iggy.apache.org/docs/server/upgrading/#upgrade-from-replica-wire-revision-17-to-18).
+
+Revision 17 records the initial segment count in `CreateTopicWithAssignments` for client requests. Older entries omit the count and replay with zero segments per partition. `AdoptTopic` and `RestoreTopic` still omit the count because they use only the status code. Revision 16 cannot replay entries that include the count. See [Upgrading](https://iggy.apache.org/docs/server/upgrading/#upgrade-from-replica-wire-revision-16-to-17).
+
+Revision 16 checks the disk bound at admission when a promoted node releases a source copy at epoch zero. Revision 15 cannot replay this release report. See [Upgrading](https://iggy.apache.org/docs/server/upgrading/#upgrade-from-replica-wire-revision-15-to-16).
+
+Revision 15 requires a coordinated restart from revision 14. It adds DNS replica endpoints and the released slot mask. Back up each disk before upgrading. The server reads version 1 of `join.record`, `metadata.bootstrap` and `metadata.formation`. It writes version 2 for new join and bootstrap records and DNS formations. Older servers require the pre-upgrade backup to roll back.
+
+Revision 14 requires a coordinated restart from revision 13. The client protocol adds release activation status at 0.12.5. The manage-cluster action kind is 18. Transition kinds 25 through 28 record dispatch authorization, a durable crossing, publication and the metadata barrier, respectively.
+
+Replica command 37 carries readiness challenges and replies on the current authenticated metadata link. Its sealed header identifies the sender and view. Its 92-byte body contains the generation (8 bytes), challenge (16), inventory digest (32), target level (4), boot identity (16) and disk identity (16). Both identities are zero in a challenge.
+
+The partition barrier uses command kind 12 and machine ID 6. Once the corresponding barrier crosses, metadata snapshots use format 26 and partition checkpoints use format 10.
+
+The offset artifact also retains partition history, retry state and producer state. These internal readability windows do not provide migration from a 0.9 data directory. Use the [upgrade procedure](https://iggy.apache.org/docs/server/upgrading.md).
+
+The [header definitions](https://github.com/apache/iggy/blob/server-0.10.0/core/binary_protocol/src/consensus/header.rs) and [command registry](https://github.com/apache/iggy/blob/server-0.10.0/core/binary_protocol/src/consensus/command.rs) define the layouts. The [replica transport](https://github.com/apache/iggy/tree/server-0.10.0/core/message_bus/src/replica) implements preamble admission and authentication.

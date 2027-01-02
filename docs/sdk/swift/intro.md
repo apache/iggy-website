@@ -1,0 +1,156 @@
+# Swift SDK
+
+> Use Swift concurrency to produce, read and manage Iggy resources over TCP with optional TLS.
+
+Rendered page: https://iggy.apache.org/docs/sdk/swift/intro/
+
+Source: https://github.com/apache/iggy/blob/master/docs/sdk/swift/intro.mdx
+
+Docs version: the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors
+
+The Swift SDK 0.2.0 provides an async TCP client with optional TLS, resource management, producers, partition readers and consumers. It routes partition requests to their primaries and reconnects with heartbeat support.
+
+## Requirements and installation
+
+The SDK requires Swift 6.0 or later. Supported platforms are macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1 and Linux. The runnable examples require Swift 6.1 or later.
+
+Install [Swift SDK 0.2.0](https://github.com/apache/iggy-swift-sdk/tree/v0.2.0) with Swift Package Manager.
+This version contains the SDK shipped with Iggy server 0.10.0.
+
+```swift
+.package(url: "https://github.com/apache/iggy-swift-sdk.git", exact: "0.2.0")
+```
+
+Add `.product(name: "Iggy", package: "iggy-swift-sdk")` to your target dependencies.
+If you previously used `apache/iggy`, update both the repository URL and the package
+identity, then run `swift package resolve`. The module name stays `Iggy`.
+
+## Connect and create resources
+
+Start the [development server](https://iggy.apache.org/docs/introduction/getting-started.md) with `iggy`/`iggy` credentials. Run these calls from an async Swift context:
+
+```swift
+import Iggy
+
+let client = try IggyClient(connectionString: "iggy://iggy:iggy@localhost:8090")
+try await client.connect()
+let stream = try await client.createStream(name: "orders")
+let topic = try await client.createTopic(
+    streamID: "orders", name: "created", options: .init(partitionsCount: 3))
+var messages: [IggyMessage] = ["placed"]
+try await client.sendMessages(
+    streamID: "orders", topicID: "created", partitioning: .partition(0), messages: &messages)
+let batch = try await client.pollMessages(
+    streamID: "orders", topicID: "created", partitionID: 0,
+    consumer: .consumer(1), strategy: .first, options: PollOptions(count: 100))
+for message in batch.messages {
+    print(message.offset, message.payloadString)
+}
+await client.shutdown()
+```
+
+Use new resource names when running this creation example again. `disconnect()` closes the current connection and permits a later `connect()`. `shutdown()` is final.
+
+Connection strings accept `iggy://` and `iggy+tcp://`. TLS uses system roots or the configured CA file. `tls_domain` overrides the name checked in the certificate. The parser accepts pending-operation limits, but does not implement retained mutation limits.
+
+## Readers and consumers
+
+`client.reader` returns batches from explicit partitions or a group assignment. `client.consumerGroup` yields individual messages. A consumer needs `initialize()` before iteration:
+
+```swift
+let consumer = try client.consumerGroup(
+    name: "billing", streamID: "orders", topicID: "created",
+    configuration: ConsumerConfiguration(
+        pollOptions: PollOptions(maxWait: .seconds(5), commit: .manual)))
+try await consumer.initialize()
+for try await received in consumer {
+    print(received.message.payloadString)
+    try await consumer.commit(received.checkpoint)
+}
+await consumer.shutdown()
+```
+
+This fragment uses an existing connected client. Commit after processing. Automatic commits use `.auto(.default)`, which counts processing and stores every 10,000 messages or five seconds. `.onRead` stores with the read. Close readers and shut down consumers to finish offset work and leave groups.
+
+## Geo topics and their shadow topics
+
+> Unreleased: Swift SDK 0.2.0 has no geo consumer. Build the SDK from source until a later release ships it.
+
+A geo topic exists in each datacenter under the same stream and topic name. The messages written in another datacenter are in a read-only shadow topic of the same name, such as `payments` in the stream `__shadow_dc-b_orders`. `client.geoConsumerGroup` reads the topic in this cluster and each of its shadow topics as one consumer:
+
+```swift
+let consumer = try client.geoConsumerGroup(
+    name: "billing", streamID: "orders", topicID: "payments", sources: .both)
+do {
+    try await consumer.initialize()
+    while true {
+        do {
+            guard let received = try await consumer.next() else { break }
+            print("from \(received.origin): \(received.message.payloadString)")
+            try await consumer.commit(received.checkpoint)
+        } catch let error as GeoReadError {
+            // The consumer reads on after an error of one topic.
+            print("read error: \(error)")
+        }
+    }
+} catch {
+    await consumer.shutdown()
+    throw error
+}
+await consumer.shutdown()
+```
+
+The shutdown leaves the group of each topic, also when the loop ends with an error.
+
+| Parameter | Default | Behavior |
+| --- | --- | --- |
+| `sources` | `.both` | Read the topic in this cluster, its shadow topics, or both |
+| `discoveryInterval` | Five seconds | How often the consumer looks for shadow topics that appeared or went away |
+| `configuration` | `ConsumerConfiguration()` | Applies to the reader of each topic |
+
+Each topic is an ordinary group of the same name, with its own offsets and its own partition assignment. The consumer always creates a missing group on a shadow topic. `createConsumerGroupIfNotExists` decides about the one on the topic in this cluster.
+
+`commit` stores the checkpoint in the topic that handed it over. Order holds within one origin and partition only, and shadow messages arrive seconds after local ones.
+
+Pass the `origin` of a `GeoReadError` to `seek(origin:partitionID:to:)` to move a stopped partition. It is `nil` when the search for shadow topics fails. When it reads the topic in this cluster, the consumer refuses a topic that is not a geo topic and a shadow stream. See [Geo topics](https://github.com/apache/iggy/blob/master/core/server/docs/GEO_TOPICS.md#consumers) for how positions move between datacenters.
+
+## Options, metadata and recovery
+
+Creation and updates use `StreamCreateOptions`, `TopicCreateOptions`, `StreamUpdateOptions`, `TopicUpdateOptions` and `UserUpdateOptions`. `EncryptionKey` accepts exactly 32 bytes. The server must have a wrapping key configured. Only fingerprints return in resource details.
+
+`ClientConfiguration(clientRack: "eu-west-1a")`, or `client_rack=eu-west-1a` in a connection string, names the rack of the client, so it [reads and sends in its rack](https://iggy.apache.org/docs/clustering/client-failover/#read-and-send-in-the-clients-rack). An empty rack is refused, by the connection string, and with `invalidConfiguration` when the client connects.
+
+`getMetadataChanges` exposes the metadata log. `sendRawRequest(code:payload:replica:)` targets a replica for supported non-replicated commands. See [Metadata changes](https://iggy.apache.org/docs/sdk/metadata-changes.md).
+
+SDK 0.2.0 reports `transientNotCommitted` when the outcome of a replicated write is unknown. Check the server state before retrying. This version does not retain the write for replay.
+
+### Changes on the development branch
+
+Cluster sends use the partition primary. If a reply is lost, use `resolveOperation` with the ID from `operationUncertain` to replay the same request.
+
+Balanced and keyed sends cache the topic's partition count for 30 seconds and refresh
+expired entries in the background. If a topic is recreated and the partition count,
+availability or history changes while the write is still safe to retry, the client
+invalidates the cache and picks a partition again once. A second count mismatch fails
+with `transientNotAccepted` (`"the partition count changed during routing"`). Because
+recreating a topic with a different partition count can move a `messagesKey` to another
+partition, per-key ordering does not span a recreation.
+
+If the server rejects the credentials during automatic sign-in, `connect()` closes the connection and throws. Sign in explicitly with `login()` to resume. After a refusal with automatic reconnection off, call `connect()` to reconnect without signing in, then `login()`. Temporary refusals follow the retry policy.
+
+A direct producer splits a batch when its timestamps span more than `UInt32.max` microseconds. A background producer rejects the entire batch with `invalidMessageTimestampDelta`. An invalid partition key raises `invalidKeyValueLength`. Both errors reach the caller before the batch enters the queue.
+
+Under `.onRead`, a seek to `.next` restores the stored offset when the server counted messages the caller did not receive. Reading resumes after the last delivered message or at the original start if none arrived. A start at zero clears the stored offset.
+
+If the reader finds before the write that another group member advanced the stored offset, a seek to `.next` resumes after that offset. The reader first returns the messages that the server stored for it before that progress. If the reader finds this during a seek to another position, the seek throws `consumerGroupPartitionNotOwned` and moves nothing.
+
+`IggyConsumer.shutdown()` waits for running handlers within `offsetDrainTimeout`. Under `.processing`,
+a handler must return successfully before the final flush for its message to count. A handler that calls
+shutdown from the handler task or tasks it creates (not detached tasks) does not wait for itself, so its
+message can replay. Once the drain ends, `commit` and `mark` fail with `invalidCommand`.
+`IggyGeoConsumer.shutdown()` bounds its wait for an in-flight `next()` hand-over and its log consumer
+drains within a shared `offsetDrainTimeout`.
+
+For a consumer group, an explicit `commit` under both `.manual` and `.auto` throws `consumerGroupPartitionNotOwned` if another group member already advanced the partition's stored offset. It throws the same error if a new session starts during the commit. The caller can then commit the checkpoint again.
+
+If a committing read loses its reply, `fetchProgressUncertain` carries an operation ID. Affected progress calls fail with `partitionLaneBlocked` until `abandonOperation` releases them. Abandonment does not undo a committed offset. A `ReadError` can stop a partition until `seek` selects a new position.

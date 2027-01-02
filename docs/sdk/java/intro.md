@@ -1,0 +1,366 @@
+# Java SDK
+
+> The Java SDK, with blocking and CompletableFuture clients over TCP, and which servers they pair with.
+
+Rendered page: https://iggy.apache.org/docs/sdk/java/intro/
+
+Source: https://github.com/apache/iggy/blob/master/docs/sdk/java/intro.mdx
+
+Docs version: the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors
+
+The Iggy Java SDK is a client library for interacting with the Iggy server from Java applications. It provides a blocking client and an async client (based on `CompletableFuture`) over TCP, plus a blocking HTTP client. The artifact is published to [Maven Central](https://central.sonatype.com/artifact/org.apache.iggy/iggy) and the source code lives in [foreign/java](https://github.com/apache/iggy/tree/server-0.10.0/foreign/java).
+
+## Server compatibility
+
+This documentation targets server **0.10.0** and SDK **0.10.0**. The TCP transport speaks the VSR (Viewstamped Replication) wire protocol. The Java artifact `0.8.0` uses the older protocol. When working from source, build the SDK and the server from the same repository checkout.
+
+## Installation
+
+Use Java 17 or newer. The SDK is published to Maven Central.
+
+### Maven
+
+Add the dependency under the `project` element in `pom.xml`:
+
+```xml
+<dependencies>
+    <dependency>
+        <groupId>org.apache.iggy</groupId>
+        <artifactId>iggy</artifactId>
+        <version>0.10.0</version>
+    </dependency>
+</dependencies>
+```
+
+### Gradle
+
+```groovy
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'org.apache.iggy:iggy:0.10.0'
+}
+```
+
+Check [Maven Central](https://central.sonatype.com/artifact/org.apache.iggy/iggy) for the latest published version. Snapshot builds are available from the [ASF snapshot repository](https://repository.apache.org/content/repositories/snapshots/).
+
+## Quick start
+
+The snippets below follow the [getting-started example](https://github.com/apache/iggy/tree/server-0.10.0/examples/java/src/main/java/org/apache/iggy/examples/gettingstarted). Stream, topic, and partition IDs are **0-based**: the first partition of a topic is partition `0`.
+
+Start a development server using the [example setup](https://iggy.apache.org/docs/sdk/java/examples/#starting-the-server), with `iggy`/`iggy` credentials, then run the producer before the consumer. Bootstrap credentials do not replace recovered credentials.
+
+### Producer
+
+```java
+import org.apache.iggy.client.blocking.tcp.IggyTcpClient;
+import org.apache.iggy.identifier.StreamId;
+import org.apache.iggy.identifier.TopicId;
+import org.apache.iggy.message.Message;
+import org.apache.iggy.message.Partitioning;
+import org.apache.iggy.topic.TopicOptions;
+import java.util.ArrayList;
+
+public class Producer {
+
+    static final String STREAM_NAME = "sample-stream";
+    static final StreamId STREAM_ID = StreamId.of(STREAM_NAME);
+    static final String TOPIC_NAME = "sample-topic";
+    static final TopicId TOPIC_ID = TopicId.of(TOPIC_NAME);
+
+    public static void main(String[] args) {
+        try (var client = IggyTcpClient.builder()
+                .host("127.0.0.1")
+                .port(8090)
+                .credentials("iggy", "iggy")
+                .buildAndLogin()) {
+
+            // Re-running this example is fine: only create what is missing.
+            if (client.streams().getStream(STREAM_ID).isEmpty()) {
+                client.streams().createStream(STREAM_NAME);
+            }
+            if (client.topics().getTopic(STREAM_ID, TOPIC_ID).isEmpty()) {
+                client.topics().createTopic(
+                        STREAM_ID,
+                        TOPIC_NAME,
+                        1L,
+                        TopicOptions.builder().build());
+            }
+
+            Partitioning partitioning = Partitioning.partitionId(0L);
+            var messages = new ArrayList<Message>(10);
+            for (int i = 0; i < 10; i++) {
+                messages.add(Message.of("message-" + i));
+            }
+            client.messages().sendMessages(STREAM_ID, TOPIC_ID, partitioning, messages);
+            System.out.println("Sent " + messages.size() + " messages");
+        }
+    }
+}
+```
+
+The blocking and async TCP clients send the list as one batch to one partition. With `Partitioning.balanced()`, the client chooses a partition for each batch. Separate calls to `sendMessages` stay separate. If messages arrive continuously, limit the accumulated bytes and the time the oldest message waits before you send the batch.
+
+Creation uses `StreamOptions` and `TopicOptions`. Updates use `StreamUpdate`, `TopicUpdate` and `UserUpdate`. Their builders send only named fields and explicit reset keys. Compression and other creation-only options cannot change later.
+
+> Unreleased: `Message.of` gives a new message the current time in microseconds as its origin timestamp, as in the Rust SDK. Over TCP the server stores that time. Over HTTP the server ignores it and sets the time at which it reads the request. `Message.of(id, payload, userHeaders)` creates a message with an id and a byte payload. In `0.10.0` the origin timestamp of a new message is 0, and the HTTP client sends the id where the server does not read it, so the server gives the message a new id.
+
+### Consumer
+
+```java
+import org.apache.iggy.client.blocking.tcp.IggyTcpClient;
+import org.apache.iggy.consumergroup.Consumer;
+import org.apache.iggy.identifier.StreamId;
+import org.apache.iggy.identifier.TopicId;
+import org.apache.iggy.message.Message;
+import org.apache.iggy.message.PolledMessages;
+import org.apache.iggy.message.PollOptions;
+import org.apache.iggy.message.PollingStrategy;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.util.Optional;
+
+public class SampleConsumer {
+
+    static final StreamId STREAM_ID = StreamId.of("sample-stream");
+    static final TopicId TOPIC_ID = TopicId.of("sample-topic");
+
+    public static void main(String[] args) {
+        try (var client = IggyTcpClient.builder()
+                .host("127.0.0.1")
+                .port(8090)
+                .credentials("iggy", "iggy")
+                .buildAndLogin()) {
+
+            BigInteger offset = BigInteger.ZERO;
+            Consumer consumer = Consumer.of(0L);
+
+            while (true) {
+                PolledMessages polledMessages = client.messages().pollMessages(
+                        STREAM_ID,
+                        TOPIC_ID,
+                        0L,
+                        consumer,
+                        PollingStrategy.offset(offset),
+                        PollOptions.defaults().withCount(10));
+
+                if (polledMessages.messages().isEmpty()) {
+                    break;
+                }
+                for (Message message : polledMessages.messages()) {
+                    String payload = new String(message.payload(), StandardCharsets.UTF_8);
+                    System.out.printf("Offset: %d, Payload: %s%n", message.header().offset(), payload);
+                    offset = message.header().offset().add(BigInteger.ONE);
+                }
+            }
+        }
+    }
+}
+```
+
+The consumer reads partition `0` independently and stops on an empty poll. Its cursor starts at offset `0` or the earliest retained message each time it runs. `autoCommit` is disabled, so this sample does not store its progress on the server.
+
+## Client types and configuration
+
+`org.apache.iggy.Iggy` is the unified entrypoint for building clients. `Iggy.tcpClientBuilder().blocking()` returns the same builder as `IggyTcpClient.builder()` used above.
+
+```java
+import org.apache.iggy.Iggy;
+
+// Blocking TCP client
+var client = Iggy.tcpClientBuilder()
+    .blocking()
+    .host("localhost")
+    .port(8090)
+    .credentials("iggy", "iggy")
+    .buildAndLogin();
+
+// Async TCP client (CompletableFuture-based)
+var asyncClient = Iggy.tcpClientBuilder()
+    .async()
+    .host("localhost")
+    .port(8090)
+    .credentials("iggy", "iggy")
+    .buildAndLogin()
+    .join();
+
+// Blocking HTTP client
+var httpClient = Iggy.httpClientBuilder()
+    .blocking()
+    .url("http://localhost:3000")
+    .credentials("iggy", "iggy")
+    .buildAndLogin();
+```
+
+Close clients when finished: `client.close()`, `asyncClient.close().join()`, and `httpClient.close()`. The HTTP close method declares `IOException`.
+
+> Unreleased: When TCP `close()` starts, it refuses new polls and fetches that would store offsets with `TRANSIENT_NOT_ACCEPTED` (58). It waits for earlier ones, including cancelled reads, to settle within their request timeouts. `disconnect()` drops the connections without that wait.
+
+The TCP builder also accepts TLS and resilience options. Start the [TLS development server](https://iggy.apache.org/docs/sdk/java/examples/#running-the-examples) and run this fragment with `examples/java` as the working directory:
+
+```java
+import java.time.Duration;
+import org.apache.iggy.Iggy;
+import org.apache.iggy.config.RetryPolicy;
+
+var client = Iggy.tcpClientBuilder()
+    .blocking()
+    .host("localhost")
+    .port(8090)
+    .enableTls()
+    .tlsCertificate("../../core/certs/iggy_ca_cert.pem")
+    .connectionTimeout(Duration.ofSeconds(10))
+    .requestTimeout(Duration.ofSeconds(30))
+    .retryPolicy(RetryPolicy.exponentialBackoff())
+    .credentials("iggy", "iggy")
+    .buildAndLogin();
+```
+
+Beyond streams, topics, and messages, the client exposes consumer groups, partitions, users, and personal access tokens through `client.consumerGroups()`, `client.partitions()`, `client.users()`, and `client.personalAccessTokens()`. The SDK's custom exception types inherit from `IggyException`. Failed futures can wrap them in `CompletionException` when joined.
+
+> Unreleased: `client.partitions().deleteSegments(stream, topic, partitionId, segmentsCount)` deletes the oldest sealed segments of a partition. The active segment keeps its messages. Both transports require `partitionId` and `segmentsCount` to be between 0 and 4294967295 inclusive.
+>
+> The HTTP client never retries a segment delete or follows a redirect. A lost reply or an ambiguous HTTP 503 raises `IggyServerException` with `TRANSIENT_NOT_COMMITTED` (57). The delete can still take effect, so a second call can delete the next sealed segments. An explicit `TRANSIENT_NOT_ACCEPTED` (58) means the server refused the request.
+>
+> `client.consumerOffsets().deleteConsumerPosition(stream, topic, consumer, checkpoint)` deletes the offset of the partition of a `Checkpoint`. Over TCP the delete carries the history of that partition, as `storeConsumerPosition` does, so the server refuses it once the partition was deleted and recreated.
+> An HTTP delete carries no history, so over HTTP it deletes the offset of the partition that the server holds now. The blocking and async clients also delete an offset with `deleteConsumerOffset`. `0.10.0` has none of these methods.
+>
+> Unreleased: `client.system().getClient(id)` returns an empty `Optional` for a client that does not exist, as the Rust SDK returns `None`. In `0.10.0` it returns the details without an `Optional`, and a missing client fails the call with an `IndexOutOfBoundsException`.
+>
+> Unreleased: the `userId` of a client info is 0 for a client signed in as root, and empty only for a client that has not signed in. `0.10.0` gives an empty `userId` for root.
+>
+> Unreleased: A TCP client signed in with a personal access token keeps the token for automatic sign-in. A committed password change or rename updates the credentials used by `login()` if the target matches the builder username or a user ID confirmed by a previous password login. For a password change by an unknown ID, the client checks the name with `getUser` in the background without delaying the reply. An unverified ID or a rename alone by an unknown ID leaves the builder credentials unchanged.
+
+## Deferred reads and recovery
+
+`PollOptions.waitFor(Duration.ofSeconds(5))` enables deferred polling. `CommitPolicy.manual()` is the default. A reader or consumer also accepts `CommitPolicy.auto(...)`. One-shot polls reject automatic policies. The async client exposes a partition reader through `client.reader(...)`. A blocking wrapper is available as `org.apache.iggy.client.blocking.reader.PartitionReader`.
+
+> Unreleased: A reader retries `UNAUTHENTICATED` (40) at the configured interval and reports the error after six consecutive refusals. It resumes after login without a seek, and `IggyConsumer.consume()` keeps running across sign-in errors. If `IggyConsumer.next()` times out before delivery, the next call can still receive the message or read error.
+>
+> Manual commits and automatic stores run one at a time per partition. Within one generation, a commit at or below the highest offset stored successfully in that generation succeeds without another write, so a later commit does not move the stored offset below a store that succeeded. A seek starts a new generation.
+
+TCP retains uncertain mutation identities. Keep the client and use `resolveOperation` or `abandonOperation` when an exception reports a retained operation. An uncertain committing poll blocks progress for its partition until abandonment. HTTP supports standalone consumers and deferred reads, but not consumer group membership.
+
+The TCP builders accept `fromConnectionString`. Only `iggy://` and `iggy+tcp://`, username/password credentials, `tls`, `tls_ca_file` and `client_rack` are supported. PAT connection strings and additional options are rejected. The builder also exposes shutdown quiet-period configuration for applications that need prompt close.
+
+`clientRack("eu-west-1a")` on the TCP builders, or `client_rack=eu-west-1a` in a connection string, names the rack of the client, so it [reads and sends in its rack](https://iggy.apache.org/docs/clustering/client-failover/#read-and-send-in-the-clients-rack). An empty rack is refused.
+
+`getMetadataChanges` follows metadata history, and raw requests can target a named replica. See [Metadata changes](https://iggy.apache.org/docs/sdk/metadata-changes.md) and [Client failover](https://iggy.apache.org/docs/clustering/client-failover.md).
+
+## Geo topics and their shadow topics
+
+A geo topic exists in each datacenter under the same stream and topic name. The messages written in another datacenter are in a read-only shadow topic of the same name, such as `payments` in the stream `__shadow_dc-b_orders`. `withShadows()` on the reader builder of a consumer group turns it into one `IggyGeoConsumer` over the topic in this cluster and each of its shadow topics:
+
+```java
+IggyGeoConsumer consumer = asyncClient.reader(StreamId.of("orders"), TopicId.of("payments"),
+                Consumer.group(ConsumerId.of("billing")))
+        .options(PollOptions.waitFor(Duration.ofSeconds(5)).withCommit(CommitPolicy.manual()))
+        .withShadows()
+        .sources(GeoSources.BOTH)
+        .build()
+        .get();
+while (running) {
+    GeoReceivedMessage received;
+    try {
+        received = consumer.next().get();
+    } catch (ExecutionException error) {
+        // A GeoReadException of one topic: the consumer reads on.
+        continue;
+    }
+    // origin() is GeoOrigin.local() for the topic in this cluster.
+    process(received.origin(), received.message());
+    consumer.commit(received.checkpoint()).get();
+}
+consumer.shutdown().get();
+```
+
+| Method | Default | Behavior |
+| --- | --- | --- |
+| `sources(...)` | `GeoSources.BOTH` | Read the topic in this cluster, its shadow topics, or both |
+| `discoveryInterval(...)` | Five seconds | How often the consumer lists the streams for shadow topics that appeared or went away |
+
+The options set on the reader builder before `withShadows()` apply to the consumer of each topic, and a change after `build()` reaches none. Each topic is an ordinary group of the same name, with its own offsets and its own partition assignment. The topic in this cluster needs the group before the build, and the consumer creates the group on a shadow topic that has none.
+`commit(checkpoint)` stores the checkpoint in the topic that yielded it. A message counts in its topic only once `next()` yields it, so `shutdown()` stores nothing past the messages it read and did not yield. Order holds within one origin and partition only, and shadow messages arrive seconds after local ones. A topic without messages does not hold back the others. `build()` waits for no shadow topic to join its group.
+
+A read error is a `GeoReadException` that names the origin and the stream of the topic. Pass its origin to `seek(origin, partition, start)` to move a stopped partition. The consumer finds only the shadow streams the user may read, and reports a shadow topic it cannot open once. Only a consumer group named by its name on the TCP client can read shadow topics this way, and `build()` refuses a topic in this cluster that is not a geo topic, or a shadow stream as the stream of the consumer.
+
+The futures of `next()` and `build()` complete on the thread of the consumer, which serves every topic, or on the thread that calls `next()`. A callback must not block: run blocking work with an async variant such as `thenApplyAsync` on an executor of the application. See [Geo topics](https://github.com/apache/iggy/blob/master/core/server/docs/GEO_TOPICS.md#consumers) for how positions move between datacenters.
+
+## External groups and your own assignment
+
+An application that assigns the partitions itself, such as a stream processor, keeps its positions in the external offsets of a consumer group. `Consumer.externalGroup(ConsumerId.of("billing"))` names them in the offset calls: `storeConsumerOffset`, `getConsumerOffset` and `deleteConsumerOffset`. The group must exist on the topic to store one.
+The server checks no membership, so any client may store the offset of any partition, and the offsets hold no messages back from retention. Deleting the group deletes them. Until the deletion is done, the server refuses to store or delete one with `TransientNotAccepted` (58), and the client tries again. An external group cannot poll: the client refuses the poll before it sends it, so poll each partition as a plain consumer with `Consumer.of(...)` and store the positions under the external group. Over HTTP each offset request names the kind of its consumer.
+
+```java
+Consumer positions = Consumer.externalGroup(ConsumerId.of("billing"));
+PolledMessages polled = asyncClient.messages()
+        .pollMessages(stream, topic, Optional.of(partition), Consumer.of(ConsumerId.of("billing")),
+                PollingStrategy.offset(BigInteger.valueOf(next)), 100L, false)
+        .get();
+// After the messages are processed:
+asyncClient.consumerOffsets()
+        .storeConsumerOffset(stream, topic, Optional.of(partition), positions, lastProcessedOffset)
+        .get();
+```
+
+`GeoTopicFinder` finds the logs of a geo topic for such an application, by the rules that `IggyGeoConsumer` follows: the topic in this cluster and the topic of the same name in each shadow stream `__shadow_{origin}_{stream}`. Run the search again from time to time to find a shadow topic that appeared or went away:
+
+```java
+GeoTopicFinder finder = new GeoTopicFinder(asyncClient.streams(), asyncClient.topics());
+GeoTopics found = finder.find(StreamId.of("orders"), TopicId.of("payments"), GeoSources.BOTH).get();
+for (GeoTopicLog log : found.logs()) {
+    // origin() is GeoOrigin.local() for the topic in this cluster.
+    // Address a shadow topic by its names: StreamId.of(log.stream()), TopicId.of(log.topic().name()).
+}
+// found.unreadable() holds the shadow streams whose topic lookup failed, with the error.
+```
+
+`find` refuses a topic in this cluster that is not a geo topic, or a shadow stream as the stream. `GeoTopicFinder.namesMissingLog(error)` tells a read error of a stream or topic that is gone, such as the shadow of a retired origin, from the other errors. The Flink connector's source reads geo topics this way.
+
+## System snapshots
+
+Build the Java SDK and server from the same checkout to use `snapshot()`. It returns a ZIP archive of server
+diagnostics. The request requires root access or the global `manageServers` permission.
+
+Each snapshot covers only the node that answers the request. The TCP client can switch to the cluster leader at login.
+
+Use an authenticated blocking client to save the logs in a new file.
+
+```java
+import org.apache.iggy.system.SnapshotCompression;
+import org.apache.iggy.system.SystemSnapshotType;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.List;
+
+var snapshot = client.system().snapshot(
+        SnapshotCompression.Deflated, List.of(SystemSnapshotType.ServerLogs));
+try (var output = Files.newOutputStream(Path.of("iggy-snapshot.zip"), StandardOpenOption.CREATE_NEW)) {
+    snapshot.writeTo(output);
+}
+```
+
+Blocking TCP and HTTP clients return a `Snapshot`. The async TCP client returns a `CompletableFuture<Snapshot>`.
+`writeTo` writes to the stream without copying the entire archive and leaves the stream open.
+Use `data()` when you need a separate byte array. Each call copies the archive.
+
+Use `SystemSnapshotType.All` on its own to request every diagnostic section.
+`ServerLogs` includes all log files the node retains. The server reads them into memory before compression.
+Use `logging.max_total_size` and `logging.retention` on the server to control how much log history it keeps.
+
+The Java HTTP client accepts archives up to 64 MiB. TCP reserves 256 bytes of its 64 MiB frame for the header.
+If you lower `maxVsrFrameSize` on the async TCP builder, allow room for the archive plus the 256-byte header.
+A frame larger than the client limit closes the connection and fails all pending requests on it.
+
+`SNAPSHOT_FILE_COMPLETION_FAILED` (9000) means the server could not return an archive. This can happen when
+another collection is running, the collector fails, or the archive exceeds the server's TCP frame limit.
+A client timeout or disconnect leaves the collector running. If it hangs, the node rejects further snapshots
+until the collector exits or the node restarts.
+
+## Examples
+
+Runnable examples covering the async client, message headers and envelopes, multi-tenant setups, and TLS live in [examples/java](https://github.com/apache/iggy/tree/server-0.10.0/examples/java). See the [examples page](https://iggy.apache.org/docs/sdk/java/examples.md) for how to run them.

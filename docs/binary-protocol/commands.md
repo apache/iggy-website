@@ -1,0 +1,897 @@
+# Commands
+
+> The catalog of command codes, their operation bytes, and which commands are replicated.
+
+Rendered page: https://iggy.apache.org/docs/binary-protocol/commands/
+
+Source: https://github.com/apache/iggy/blob/master/docs/binary-protocol/commands.mdx
+
+Docs version: the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors
+
+## Catalog
+
+The u32 command codes. Replicated commands are identified on the wire by their `operation` byte (see [Operation discriminants](https://iggy.apache.org/docs/binary-protocol/framing/#operation-discriminants)). The code column below is the protocol-level registry and, for non-replicated commands, the value carried in header bytes 196..200.
+
+```text
+# System
+PING = 1                                  # non-replicated; works without login
+GET_STATS = 10                            # non-replicated
+GET_SNAPSHOT_FILE = 11                    # non-replicated
+GET_CLUSTER_METADATA = 12                 # non-replicated
+DESCRIBE_OPTIONS = 13                     # non-replicated
+BIND_SESSION = 15                         # non-replicated
+UPDATE_RESOURCE = 16                      # operation 150
+GET_METADATA_CHANGES = 17                 # non-replicated
+RETIRE_GEO_ORIGIN = 18                    # operation 151
+GET_CLUSTER_IDENTITY = 19                 # non-replicated
+GET_ME = 20                               # non-replicated
+GET_CLIENT = 21                           # non-replicated
+GET_CLIENTS = 22                          # non-replicated
+GET_IPC_KEY = 23                          # non-replicated
+GET_NODE_RACKS = 24                       # non-replicated
+
+# Users
+GET_USER = 31                             # non-replicated
+GET_USERS = 32                            # non-replicated
+CREATE_USER = 33                          # operation 141
+DELETE_USER = 34                          # operation 143
+UPDATE_PERMISSIONS = 36                   # operation 145
+CHANGE_PASSWORD = 37                      # operation 144
+LOGIN_USER = 38                           # legacy; server rejects with MalformedLogin eviction
+LOGOUT_USER = 39                          # operation 3 (Logout)
+LOGIN_REGISTER = 40                       # operation 1 (Register)
+LOGIN_REGISTER_WITH_PAT = 45              # operation 1 (Register)
+
+# Personal access tokens
+GET_PERSONAL_ACCESS_TOKENS = 41           # non-replicated
+CREATE_PERSONAL_ACCESS_TOKEN = 42         # operation 146
+DELETE_PERSONAL_ACCESS_TOKEN = 43         # operation 147
+LOGIN_WITH_PERSONAL_ACCESS_TOKEN = 44     # legacy; server rejects with MalformedLogin eviction
+
+# Messages
+POLL_MESSAGES = 100                       # non-replicated
+SEND_MESSAGES = 101                       # operation 160
+GET_PARTITION_ROUTE = 105                 # non-replicated
+POLL_MESSAGES_DEFERRED = 106              # non-replicated
+CANCEL_DEFERRED_REQUEST = 108             # non-replicated
+FETCH_MESSAGES = 109                     # non-replicated
+GET_PARTITION_EPOCH_ROUTE = 110          # non-replicated
+FETCH_MESSAGES_FROM_REPLICA = 111        # non-replicated
+
+# Consumer offsets
+GET_CONSUMER_OFFSET = 120                 # non-replicated
+STORE_CONSUMER_OFFSET = 121               # operation 161
+DELETE_CONSUMER_OFFSET = 122              # operation 162
+GET_GEO_POSITIONS = 125                   # non-replicated
+
+# Streams
+GET_STREAM = 200                          # non-replicated
+GET_STREAMS = 201                         # non-replicated
+CREATE_STREAM = 202                       # operation 128
+DELETE_STREAM = 203                       # operation 130
+
+# Topics
+GET_TOPIC = 300                           # non-replicated
+GET_TOPICS = 301                          # non-replicated
+CREATE_TOPIC = 302                        # operation 132
+DELETE_TOPIC = 303                        # operation 134
+
+# Partitions
+CREATE_PARTITIONS = 402                   # operation 136
+DELETE_PARTITIONS = 403                   # operation 137
+GET_SHADOW_PARTITION = 405                # non-replicated
+GET_PARTITION_END = 406                   # non-replicated
+
+# Segments
+DELETE_SEGMENTS = 503                     # operation 138
+
+# Consumer groups
+GET_CONSUMER_GROUP = 600                  # non-replicated
+GET_CONSUMER_GROUPS = 601                 # non-replicated
+CREATE_CONSUMER_GROUP = 602               # operation 139
+DELETE_CONSUMER_GROUP = 603               # operation 140
+JOIN_CONSUMER_GROUP = 604                 # operation 148
+LEAVE_CONSUMER_GROUP = 605                # operation 149
+SYNC_CONSUMER_GROUP = 606                 # non-replicated
+
+# Cluster membership
+GET_CLUSTER_MEMBERS = 700                 # non-replicated
+GET_CLUSTER_OPERATION = 701               # non-replicated
+MANAGE_CLUSTER = 702                      # operation 152
+ATTEST_MIGRATION = 703                    # non-replicated
+IMPORT_PARTITION = 704                    # non-replicated, root only
+```
+
+Protocol 0.12.3 returns admission status for command 701. Its observation is followed directly by the page of 37-byte group records. Other operations and admission states or blockers that this layout cannot carry return `ReplyNeedsNewerProtocol` (99).
+
+Protocol 0.12.4 adds placement and metadata status flags and appends the first store blocker to each group movement as a node byte, a reason byte and a little-endian 64-bit segment start offset. Release activation status requires protocol 0.12.5. Earlier clients receive `ReplyNeedsNewerProtocol` (99) when they read a release activation.
+
+An absent store blocker uses node 255, reason 0 and offset 0. Reason 1 identifies an unverified root and uses offset 0. Reason 2 identifies an unreadable retained segment. Replica operation 79 kind 6 reports the move ID and its expected revision, followed by the reporter's node, reason and offset. A healthy report uses reason 0 and offset 0.
+
+Codes 14, 35, 102, 103, 104, 107, 123, 124, 204, 205, 304 and 305 are retired. They are not alternate names for current commands. Use UpdateResource for resource patches and topic durability for persistence requirements.
+
+## Payloads
+
+Payloads below are the request **body** (the bytes after the 256-byte header). Types reference the [shared encodings](https://iggy.apache.org/docs/binary-protocol/encodings.md). Empty payload means the body has zero bytes.
+
+### System
+
+**Ping. Code: 1.** Empty payload. The only command accepted before login.
+
+**Get stats. Code: 10.** Empty payload.
+
+**Get snapshot. Code: 11.**
+
+```text
+[compression: u8][types_count: u8][snapshot_type: u8] x types_count
+```
+
+Compression codes: 1 = Stored, 2 = Deflated, 3 = Bzip2, 4 = Zstd, 5 = Lzma, 6 = Xz. Snapshot type codes: 1 = FilesystemOverview, 2 = ProcessList, 3 = ResourceUsage, 4 = Test, 5 = ServerLogs, 6 = ServerConfig, 100 = All.
+
+**Get cluster metadata. Code: 12.** Empty payload.
+
+**Describe options. Code: 13.**
+
+```text
+[scope: u8]
+```
+
+Scope: 1 = topic, 2 = stream, 3 = user. Returns the option catalog for the scope: keys, value kinds, defaults, and descriptions. See [Options block](https://iggy.apache.org/docs/binary-protocol/encodings/#options-block).
+
+**Get cluster identity. Code: 19.** Empty payload. Any signed-in client may send it, and any node answers:
+
+```text
+[name_len: u32][name: N][geo_origin_len: u32][geo_origin: N][has_cluster_uid: u8][cluster_uid: u128]
+[predecessor_count: u32][predecessor: u128]*
+[restored_revision: u64]?
+```
+
+`name` is the cluster name that code 12 reports. `geo_origin` is the node's `[geo] origin`, empty when it sets none. `cluster_uid` is the id of the cluster's metadata change log, the value the cluster writes into the objects of its store. `has_cluster_uid` is 0, and `cluster_uid` zero, only before the first metadata operation of the cluster committed. Each `predecessor` is the `cluster_uid` of a cluster that lost every disk and whose geo topics this cluster took back in an origin recovery, at most 1024. A geo link that expects one of them follows this cluster as its successor once the peer proves it: through the recovery record in the origin's bucket, or, for a peer that only dials the origin, its `[geo.peers.link] accept_successor_uid`. A reply that ends after `cluster_uid` names none. `restored_revision` is the highest revision that a topic which the last of these recoveries restored can have. It is there only after such a recovery, and only a geo link reads it.
+
+**Get me. Code: 20.** Empty payload.
+
+**Get client. Code: 21.**
+
+```text
+[client_id: u32]
+```
+
+**Get clients. Code: 22.** Empty payload.
+
+**Get node racks. Code: 24.** Empty payload. Any signed-in client may send it, and any node answers with the rack of each node that has one, in node id order:
+
+```text
+[count: u8][node_id: u8][rack_len: u8][rack: N] x count
+```
+
+A node without a rack is not listed. A rack is 1 to 255 bytes of UTF-8 on the wire, so a node whose configured rack is longer is not listed either, and clients read it as a node in no rack. A client that names its own rack uses the reply to [read and send in its rack](https://iggy.apache.org/docs/clustering/client-failover/#read-and-send-in-the-clients-rack). A server without the command refuses it.
+
+### Streams
+
+**Get stream. Code: 200.**
+
+```text
+[stream_id: Identifier]
+```
+
+**Get streams. Code: 201.** The request contains the [page block](https://iggy.apache.org/docs/binary-protocol/encodings/#page-block).
+
+**Create stream. Code: 202.**
+
+```text
+[name_len: u8][name: N][options block to end]
+```
+
+The stream catalog accepts a create-only, write-only `encryption_key`. An omitted key uses the server creation default. See [Stream options](https://iggy.apache.org/docs/server/stream-options.md).
+
+**Delete stream. Code: 203.**
+
+```text
+[stream_id: Identifier]
+```
+
+### Topics
+
+**Get topic. Code: 300.**
+
+```text
+[stream_id: Identifier][topic_id: Identifier]
+```
+
+**Get topics. Code: 301.**
+
+```text
+[stream_id: Identifier]
+```
+
+**Create topic. Code: 302.**
+
+```text
+[stream_id: Identifier][partitions_count: u32][name_len: u8][name: N][options block to end]
+```
+
+The fixed fields are the shape of the operation: which stream, how many partitions, what name. Every topic setting (`compression_algorithm`, `message_expiry`, `max_topic_size`, `segment_size`, `durability`, `consumer_offset_durability`, `messages_required_to_save`, `size_of_messages_required_to_save`, `preallocate_segments`, `partition_resize_policy`, `replication_factor`) rides the options block.
+
+See [Topic options](https://iggy.apache.org/docs/server/topic-options.md). `partitions_count` is an argument, not a setting: it is consumed at admission and never persisted as an option.
+
+**Delete topic. Code: 303.**
+
+```text
+[stream_id: Identifier][topic_id: Identifier]
+```
+
+### Partitions
+
+**Create partitions. Code: 402.**
+
+```text
+[stream_id: Identifier][topic_id: Identifier][partitions_count: u32]
+```
+
+The server answers Create topic and Create partitions after the commit. The node that answers then waits until it can serve the new partitions that it stores. That wait takes 3 seconds at most in normal operation and never more than 10 seconds. The reply does not wait for the other nodes. If a client stops its wait before the reply, the create can be committed. A retry with the same request number returns the stored reply, see [Request numbering](https://iggy.apache.org/docs/binary-protocol/framing/#request-numbering).
+
+**Delete partitions. Code: 403.**
+
+```text
+[stream_id: Identifier][topic_id: Identifier][partitions_count: u32]
+```
+
+**Get shadow partition. Code: 405.** A cluster that recovers the `geo_link` topics of a lost cluster sends it over a geo link to find where a peer holds the shadow of one partition. It names the topic as the lost cluster wrote it, so a shadow of an earlier topic of the same name never answers:
+
+```text
+[origin_len: u8][origin: N][stream_id: u64][topic_id: u64][created_revision: u64]
+[origin_cluster_uid: u128][successor_cluster_uid: u128][partition_id: u32]
+```
+
+The peer answers for a linked shadow topic whose stream came from `origin_cluster_uid` or from `successor_cluster_uid`, the recovering cluster. The caller needs `poll_messages` on that shadow topic. The response starts with a state byte:
+
+```text
+[state: u8 = 0]                                          the peer holds no such shadow partition
+[state: u8 = 1][stream_id: u32][topic_id: u32][incarnation: u64]
+[state: u8 = 2][stream_id: u32][topic_id: u32][incarnation: u64]   unsettled
+```
+
+`stream_id` and `topic_id` are the ids of the shadow topic in the peer, and `incarnation` is the revision the peer created the partition at. The caller reads the partition with them and pins the incarnation, so a shadow that the peer removed and created again in between is refused. State 2 names the partition the same way, 17 bytes in all as state 1, and says that a read at the node that answered ends where the shadow ends at least. A caller refuses any other state.
+
+Each node answers for itself, and the caller asks every node. Only a settled acting primary of the shadow partition answers state 1: it answers state 2 while it holds a batch of messages that it prepared and did not commit yet, one queued or parked for its pipeline, a deferred view change or state transfer, or committed operations from a prior view it has not applied yet. Backups, replicas in view change or recovery, and nodes that store no copy of the partition also answer state 2 so a failover or voter move before the follow-up read cannot mistake them for settled. A node that stores a copy of the partition that is not built yet, or a copy of another incarnation, refuses with code 58 (`TransientNotAccepted`). A read tells only what committed, so the end that a read of the partition reports is where the shadow ends only when the node that served that read answered state 1 before it. Otherwise it is where the shadow ends at least, and the caller can still take the messages up to there. Earlier builds of replica wire revision 34 refuse with code 58 where this build answers state 2, so the caller then learns no ids from that node. A caller on a build that knows no state 2 fails to decode it and takes it as that node's refusal.
+
+A node that holds a shadow whose log came from `origin_cluster_uid`, asked for a different `successor_cluster_uid`, takes nothing more of that cluster from the lost cluster's bucket into its shadows for 10 minutes, since the caller restarts the partition past where the shadow ends. It does so once its metadata names the shadow, whether it then answers state 1 or 2 or refuses with code 58 for one of the reasons above. A node whose metadata is behind the session op of the caller's link refuses with code 58 before it reads the question, and takes nothing from it, so code 58 alone does not tell whether a node stopped. Any user that may poll the shadow topic can ask, and the link still pulls meanwhile.
+
+**Get partition end. Code: 406.** A cluster that pulls a `geo_link` topic over a geo link sends it to the origin when a `PollMessages` of offset 0 returns no message and a current offset of 0. A partition that holds no message reports its current offset as 0, the same as one whose only message, offset 0, retention removed, and this answer tells the two apart:
+
+```text
+[stream_id: Identifier][topic_id: Identifier][partition_id: u32]
+```
+
+The primary of the partition answers, with the incarnation of the request header pinned as for a poll, and the caller needs `poll_messages` on the topic. The response is 36 bytes:
+
+```text
+[partition_id: u32][end: u64]
+[incarnation: u64][owner_generation: u64][metadata_op: u64]
+```
+
+`end` is the offset that the next message of the partition takes: one past the newest committed message, also after retention removed it, and 0 while no message of the partition ever committed. A server older than this command refuses it with `InvalidCommand` (3), and the caller then judges by the poll alone.
+
+### Segments
+
+**Delete segments. Code: 503.**
+
+```text
+[stream_id: Identifier][topic_id: Identifier][partition_id: u32][segments_count: u32]
+```
+
+The server accepts any `u32` for `segments_count`. It deletes up to that many of the partition's oldest sealed segments and keeps the active segment. A count of zero leaves the partition unchanged.
+
+### Messages
+
+**Poll messages. Code: 100.**
+
+```text
+[consumer: Consumer][stream_id: Identifier][topic_id: Identifier]
+[partition_flag: u8][partition_id: u32]
+[strategy: 9 bytes][count: u32][auto_commit: u8]
+```
+
+`strategy` is a [polling strategy](https://iggy.apache.org/docs/binary-protocol/encodings/#polling-strategy). `count` is the requested number of messages. `auto_commit = 1` asks the server to advance the consumer offset. A primary submits a quorum offset write before replying, but the poll does not wait for that write to commit. Partition reads route to their current primary. See [Client failover](https://iggy.apache.org/docs/clustering/client-failover/#where-requests-are-served).
+
+After a restart, a non-linked shadow partition can return `TransientNotAccepted` (58) until it replays the peer manifest that covers its last durable offset. Retry the poll.
+
+The response body:
+
+```text
+[partition_id: u32][current_offset: u64][messages_count: u32]
+[incarnation: u64][owner_generation: u64][metadata_op: u64]
+[batch records to end]
+```
+
+The 40-byte prefix is followed by a stream of [batch records](https://iggy.apache.org/docs/binary-protocol/messages.md): each record's header carries the stamped `base_offset` and `base_timestamp`, and each frame's deltas resolve against them.
+
+A record may be a server-sliced view of a larger stored batch, so the first polled offset is `base_offset + offset_delta` of the first frame, not necessarily `base_offset` itself. `current_offset` is the partition's newest offset at poll time. The server rebuilds records when decrypting encrypted payloads.
+
+A live, store-backed shadow can lag behind the origin's segment deletion. For both immediate polls and deferred `FetchMessages` reads, the server returns any messages it found before the missing segment. If the origin's store lacks the first required object, the server returns `TransientNotAccepted` (58) and requests one early manifest refresh for that peer stream. A failed listing or a listing that omits the partition leaves the miss retryable. Once a listing started after the miss confirms that the committed manifest still names the segment, another miss for that segment returns `TieredReadFailed` (96). A missing local copy and detached, linked or retired shadows always return `TieredReadFailed` (96).
+
+Retry at the first unread offset.
+
+**Send messages. Code: 101.**
+
+```text
+[metadata_length: u32]
+[stream_id: Identifier][topic_id: Identifier][partitioning: Partitioning]
+[messages_count: u32]
+[batch: 256-byte batch header + frames]
+```
+
+`metadata_length` counts the bytes from `stream_id` through `messages_count` inclusive, so a reader can skip straight to the batch. The producer leaves `partition_id`, `base_offset`, and `base_timestamp` zero in the [batch header](https://iggy.apache.org/docs/binary-protocol/messages.md), and the server stamps them. Every checksum is producer-computed and verified at admission. The reserved regions must be zero.
+
+A committed append returns offset confirmations without a metadata result section:
+
+```text
+[confirmations_count: u32]
+[stream_id: u32][topic_id: u32][partition_id: u32][base_offset: u64] x confirmations_count
+```
+
+Each confirmation is 20 bytes. The server reports one partition per append. A zero count or an empty successful body supplies no offset information. A retry can return the retained result rather than append again. Retry coverage is [bounded](https://iggy.apache.org/docs/binary-protocol/framing/#request-numbering), and crash durability depends on the topic's [durability policy](https://iggy.apache.org/docs/server/durability.md).
+
+### Consumer offsets
+
+**Get consumer offset. Code: 120.**
+
+```text
+[consumer: Consumer][stream_id: Identifier][topic_id: Identifier]
+[partition_flag: u8][partition_id: u32]
+```
+
+When an offset is stored, the response body is 20 bytes. When none is stored, a successful reply has an empty body.
+
+```text
+[partition_id: u32][current_offset: u64][stored_offset: u64]
+```
+
+On a geo or shadow partition, `GetConsumerOffset` returns `TransientNotAccepted` (58) while the partition waits for peers' positions after startup (up to `positions_resume_timeout`). Even after `positions_resume_timeout` expires, `GetConsumerOffset` can still return code 58 while an adopted position for that consumer or group is committing in flight or waiting to bind to the local reader.
+
+**Store consumer offset. Code: 121.**
+
+```text
+[consumer: Consumer][stream_id: Identifier][topic_id: Identifier]
+[partition_flag: u8][partition_id: u32][offset: u64][ack: u8]
+```
+
+The server rejects a new key with `TooManyConsumerOffsets` (3024) before it commits locally if the partition reaches `[partition] consumer_offsets_max`. A quorum store waiting for upload on a geo or shadow partition also needs a slot in the fixed table of 4,096 positions per consumer kind. If it cannot reserve a slot, the server returns 3024 before admission. If the table fills after the local commit but before publication, the server returns 3024 and the local offset stands. `NoAck` stores and stores with uploads disabled can still commit locally when the geo table is full. Other datacenters cannot see the new position until a slot opens.
+
+During adoption or binding to the local reader, retry `TransientNotAccepted` (58) with the same request ID.
+
+A cluster that pulls a `geo_link` topic over a geo link stores the position of each shadow partition in its group `__link_<origin>` on the cluster that the topic comes from, as an external group. To a node that negotiated client protocol 0.12.8 or later, it names its link generation in `owner_generation` of the [RequestHeader](https://iggy.apache.org/docs/binary-protocol/framing/#requestheader), and the body ends with the revision at which the shadow partition was created:
+
+```text
+[consumer: Consumer][stream_id: Identifier][topic_id: Identifier]
+[partition_flag: u8][partition_id: u32][offset: u64][ack: u8][created_revision: u64]
+```
+
+The link generation is the pair of that revision and the view in which the storing replica leads the shadow partition, ordered by the revision first. `owner_generation` holds the revision in its high 32 bits, at most `u32::MAX - 1`, and the view in its low 32 bits. A recovered shadow partition takes a revision in microseconds, which those bits cannot hold, so the server orders a store by the revision after the body. A body that ends with fewer than 8 bytes after `ack` names no revision, and the server takes the one in `owner_generation`. It reads no revision from a store whose `owner_generation` is zero. A server older than client protocol 0.12.8 ignores the bytes after `ack` and refuses a store that names a generation, so the link sends such a server the body without the revision and zero in `owner_generation`.
+
+**Delete consumer offset. Code: 122.**
+
+```text
+[consumer: Consumer][stream_id: Identifier][topic_id: Identifier]
+[partition_flag: u8][partition_id: u32][ack: u8]
+```
+
+A missing local offset returns `ConsumerOffsetNotFound` (3021). On a geo or shadow partition, the command can reset an adopted offset even without a local offset key. For a named external group that is missing locally, `GetConsumerOffset` can return the adopted position while `DeleteConsumerOffset` returns `ConsumerGroupNameNotFound` (5003). Create the local group with that name, then delete its offset. Leave the group in place so the reset propagates. During adoption or binding, retry `TransientNotAccepted` (58) with the same request ID.
+
+The trailing `ack` byte is mandatory on both write commands. A payload without it fails to decode. Ack levels:
+
+| Value | Level | Meaning |
+| ------- | ------- | --------- |
+| 0 | `NoAck` | Local write on a single-replica partition, except that `DeleteConsumerOffset` (and a `StoreConsumerOffset` that clears a stale geo base) still goes through partition consensus whenever it changes `GeoPositions` state. Replicated partitions use the same consensus path as `Quorum` |
+| 1 | `Quorum` | Replicate through partition consensus. Respond after a quorum commit (default for explicit writes) |
+
+**Get geo positions. Code: 125.** A cluster sends it over a geo link to read the consumer positions of a `geo_link` topic from each node of a peer. It names the log as its origin names it, with the `cluster_uid` of the cluster that writes it, the marker of the last answer the caller holds of that node, zero for none, and the lowest partition id the answer holds, zero for the first page:
+
+```text
+[origin_len: u8][origin: N][stream_id: u64][topic_id: u64][created_revision: u64]
+[origin_cluster_uid: u128][known_marker: u64][from_partition_id: u32]
+```
+
+The node answers for the topic that holds the log there, the origin's own topic or a shadow topic of it that is not detached, and only for that `cluster_uid`. The caller needs `poll_messages` on that topic, which a read or manage grant of streams or topics also gives. A node that has not yet read the positions of its partitions since it started refuses with code 58. The response starts with a state byte:
+
+```text
+[state: u8 = 0]                                    the node holds no topic of the log
+[state: u8 = 1][marker: u64]                       the positions still carry known_marker
+[state: u8 = 2][marker: u64][more: u8][next_partition_id: u32][partition_count: u32] then per partition:
+    [partition_id: u32][entry_count: u32] then per entry:
+        [holder: u8][name_len: u8][name: N] or [holder: u8 = 2][consumer_id: u32]
+        [reset: u64][kind: u8][offset: u64]
+```
+
+A node reports the partitions it leads. For partitions it still follows, it refreshes previously published positions when a reset advances or a holder disappears. It removes partitions it no longer hosts. Partitions come in ascending id, and the entries of a partition in ascending holder. `holder` is 0 for a consumer group, 1 for the external offsets of a consumer group and 2 for a plain consumer. `kind` is 0 for a deleted group, 1 for a deleted offset, 2 for an offset, 3 for a recently forgotten deleted group and 4 for a recently forgotten deleted offset. `offset` is zero for kinds 0, 1, 3 and 4. Only kind 2 carries an offset. A partition holds at most 13,824 entries (up to 4,096 active and 512 recently forgotten entries for each of the three holder kinds). The marker is never zero. Groups whose names start with `__link_` belong to the link itself and are never listed.
+
+State 2 carries one page: the partitions from `from_partition_id` on, up to 4 MiB of them after the first, so no answer exceeds the frame limit. `more` is 1 when partitions from `next_partition_id` on follow, and the caller asks again with that `from_partition_id`. On the last page `more` and `next_partition_id` are zero. Every page carries the marker of all the positions the node holds of the log, and the node answers state 1 to any page whose `known_marker` matches it, so a caller asks for the later pages with `known_marker` zero.
+
+### Consumer groups
+
+**Get consumer group. Code: 600.**
+
+```text
+[stream_id: Identifier][topic_id: Identifier][group_id: Identifier]
+```
+
+**Get consumer groups. Code: 601.**
+
+```text
+[stream_id: Identifier][topic_id: Identifier]
+```
+
+**Create consumer group. Code: 602.**
+
+```text
+[stream_id: Identifier][topic_id: Identifier][name_len: u8][name: N]
+```
+
+A cluster that pulls a `geo_link` topic over a geo link creates its group `__link_<origin>` on the cluster that the topic comes from, where `<origin>` is the `[geo] origin` of the cluster that pulls. To a node that negotiated client protocol 0.12.8 or later, the body ends with the revision at which that cluster created the topic:
+
+```text
+[stream_id: Identifier][topic_id: Identifier][name_len: u8][name: N][created_revision: u64]
+```
+
+The revision is the incarnation that every partition of the topic carries, which each read of the link pins too. Only geo and shadow topics have an incarnation. The server creates the group only on a geo or shadow topic of this incarnation. It commits `HistoryUnavailable` (87) for a topic of another incarnation, as for one that was deleted and created again under the same id in between, and for a normal topic, even when the revision matches the one that its partitions carry. A missing topic gets `TopicIdNotFound` (2010). A body that ends with fewer than 8 bytes after the name names no revision. A server older than client protocol 0.12.8 would commit the revision unchecked, and a later build checks it when it replays the op, so the link sends such a server the body without it. That server creates the group on the topic that has the id.
+
+**Delete consumer group. Code: 603.**
+
+```text
+[stream_id: Identifier][topic_id: Identifier][group_id: Identifier]
+```
+
+**Join consumer group. Code: 604.**
+
+```text
+[stream_id: Identifier][topic_id: Identifier][group_id: Identifier]
+```
+
+**Leave consumer group. Code: 605.**
+
+```text
+[stream_id: Identifier][topic_id: Identifier][group_id: Identifier]
+```
+
+**Sync consumer group. Code: 606.**
+
+```text
+[stream_id: Identifier][topic_id: Identifier][group_id: Identifier]
+```
+
+Read-only: a member asks for its current partition assignment and the group generation, so it can select partitions to poll client-side.
+
+### Users
+
+**Get user. Code: 31.**
+
+```text
+[user_id: Identifier]
+```
+
+**Get users. Code: 32.** The request contains the [page block](https://iggy.apache.org/docs/binary-protocol/encodings/#page-block).
+
+**Create user. Code: 33.**
+
+```text
+[username_len: u8][username: N][password_len: u8][password: N][status: u8]
+[has_permissions: u8][permissions_len: u32, only when has_permissions = 1][permissions: M bytes]
+[options block to end]
+```
+
+`permissions_len` and the permissions bytes are present **only** when `has_permissions = 1`. When it is 0 the options block follows immediately. The user catalog includes `username` and `status` for updates. Creation carries those values in its fixed fields. `status`: 1 = active, 2 = inactive.
+
+**Delete user. Code: 34.**
+
+```text
+[user_id: Identifier]
+```
+
+**Update permissions. Code: 36.**
+
+```text
+[user_id: Identifier][has_permissions: u8]
+[permissions_len: u32, only when has_permissions = 1][permissions: M bytes, only when 1]
+```
+
+As in `CreateUser`, the length field is conditional: with `has_permissions = 0` the payload ends at the flag.
+
+**Change password. Code: 37.**
+
+```text
+[user_id: Identifier]
+[current_password_len: u8][current_password: N]
+[new_password_len: u8][new_password: N]
+```
+
+### Authentication
+
+Login and logout are part of the [connection lifecycle](https://iggy.apache.org/docs/binary-protocol/connection-lifecycle.md):
+
+- **Login register. Code: 40.** `Operation::Register`. The body is `ClientVersionInfo` + credentials, described in [Login-register](https://iggy.apache.org/docs/binary-protocol/connection-lifecycle/#login-register).
+- **Login register with PAT. Code: 45.** `Operation::Register`. The body is `ClientVersionInfo` + token.
+- **Logout user. Code: 39.** `Operation::Logout`. Empty payload.
+- Codes **38** and **44** are the pre-register login shapes. The server rejects both with a `MalformedLogin` eviction.
+
+### Personal access tokens
+
+**Get personal access tokens. Code: 41.** Empty payload.
+
+**Create personal access token. Code: 42.**
+
+```text
+[name_len: u8][name: N][expiry: u64]
+```
+
+`expiry` is a duration in **microseconds**. Two sentinel values exist: `0` (server default, which currently means no expiry) and `u64::MAX` (never expires).
+
+**Delete personal access token. Code: 43.**
+
+```text
+[name_len: u8][name: N]
+```
+
+### Resource patches
+
+UpdateResource is code 16, operation 150:
+
+```text
+[scope: u8][identifiers][reset_count: u8][reset_key: Name] x reset_count
+[options block to end]
+```
+
+Scope 1 selects a topic with stream and topic identifiers. Scope 2 selects a stream. Scope 3 selects a user. Empty patches, duplicate keys and keys that are both set and reset are rejected. The catalog defines update and reset permissions for each key.
+
+### Partition routes
+
+GetPartitionRoute is code 105. Its request contains stream and topic identifiers followed by a u32 partition ID. The response is exactly 25 bytes:
+
+```text
+[incarnation: u64][metadata_op: u64][view: u32]
+[partitions_count: u32][primary_replica: u8]
+```
+
+The primary value is a configured replica ID, not a roster position. Retain the incarnation and metadata operation when constructing a request. Group ownership adds its own generation.
+
+GetPartitionEpochRoute is code 110. It takes the same request and answers exactly 33 bytes:
+
+```text
+[incarnation: u64][configuration_epoch: u64][metadata_op: u64][view: u32]
+[partitions_count: u32][primary_replica: u8]
+```
+
+A partition moved to another voter set starts a new configuration epoch, and its views can be lower than those of the old voter set. Order routes of one incarnation by configuration epoch, then by view.
+
+A client declares support for code 110 by setting bit 30 (`ROUTES_BY_EPOCH`) in its login or session bind. For a partition at a nonzero configuration epoch, or one being moved, the server refuses code 105 and every partition request on a connection without that bit with `EpochRoutesRequired` (98). Partitions that never moved answer both codes at configuration epoch 0.
+
+### Deferred polls
+
+PollMessagesDeferred is code 106. It extends the PollMessages body:
+
+```text
+[PollMessages body]
+[wait_us: u64][min_count: u32][max_bytes: u32][request_timeout_us: u64]
+```
+
+The response uses the same 40-byte prefix as PollMessages. Waiting requests need a positive count, `min_count` from 1 through count and a byte budget of at least 344. A positive wait requires at least one second of reply margin. Waits cannot exceed 600 seconds, and request timeouts cannot exceed 630 seconds. The server can shorten waits through its configuration.
+
+The same shadow retry rule applies to deferred polls. A missing origin segment can end a poll with fewer than `min_count` messages. If no message precedes the missing segment, a live store-backed shadow returns code 58.
+
+CancelDeferredRequest is code 108. It has an empty body and identifies the original request through the header request number on the same authenticated connection. The cancel command has no success reply. A committing deferred read still has one terminal reply that tells the caller whether the cancel won or an offset was stored.
+
+### Grouped fetches
+
+FetchMessages is code 109:
+
+```text
+[consumer][stream_id][topic_id][wait_us: u64][request_timeout_us: u64]
+[min_count: u32][count: u32][max_bytes: u32][auto_commit: u8]
+[targets_count: u32]
+[partition_id: u32][strategy: 9 bytes][max_bytes: u32]
+[incarnation: u64][owner_generation: u64] x targets_count
+```
+
+Targets have unique partition IDs and use offset or next strategies. The request applies its count, minimum count and byte limit across all targets. Each target also has a byte limit no greater than the request limit. A fetch requires the one-second reply margin even when its wait is zero.
+
+The response starts with a u32 section count, followed by a table of 56-byte section headers:
+
+```text
+[partition_id: u32][status: u32][current_offset: u64][messages_count: u32]
+[incarnation: u64][owner_generation: u64][metadata_op: u64]
+[next_offset: u64][records_len: u32]
+```
+
+All section headers precede the records. Records follow in table order. A failed section has no records and a `next_offset` of 0. Inspect every section status before accepting progress.
+
+A successful section reports in `next_offset` the offset to fetch next. After records it is the offset after the last message. An `Offset` target without records reports `max(requested_offset, first_retained_offset)`, so a fetch below the first offset the partition retains continues from that offset. A `Next` target without records reports the offset its consumer resumes from, which the client sends as an `Offset` target from then on. See [Deferred polling](https://iggy.apache.org/docs/sdk/deferred-polling.md) for SDK use.
+
+FetchMessagesFromReplica is code 111, with the body and reply of code 109. A backup of a target may answer it up to the commit that it applied, so a section can hold fewer messages than the primary has, but never an uncommitted one. Only the primary holds stored offsets and the ownership of a consumer group, so a request that names a consumer group, sets `auto_commit` or has a `next` target is refused with `InvalidCommand`. A node whose metadata is behind the request refuses it with `TransientNotAccepted`. A backup answers a section with `NotPrimary` when it applied fewer than all but a full prepare pipeline of the commits that it knows, when it stopped hearing its primary, heard of a newer view or votes to leave its view, and for every store-backed geo shadow, of which only the primary keeps a copy in its cluster. It also answers `NotPrimary` for a section whose messages it cannot read from its own disk or from the tiered store, which the primary may still serve. It answers a section with `TransientNotAccepted` when the partition is not in a normal state on it. A primary answers a section with `TransientNotAccepted`, as it does for code 109, until it started and persisted its view, and while it holds no quorum lease or heard of a newer view. A client reads a refused or failed request from the primary within the same call. A refused section comes back to the caller with its status, and the client reads that partition from its primary for 30 seconds, so the caller's next fetch of it goes there. A server without the command refuses it, and a client then reads from the primary.
+
+### Metadata changes
+
+GetMetadataChanges is code 17. It supports Earliest, Latest, After and Current starts, group selection, bounded result counts and optional time bounds. The [request codec](https://github.com/apache/iggy/blob/server-0.10.0/core/binary_protocol/src/requests/system/get_metadata_changes.rs) defines its flags and position encodings. See [Metadata changes](https://iggy.apache.org/docs/sdk/metadata-changes.md) for the follow and rebuild contract.
+
+### Shared memory link key
+
+GetIpcKey is code 23. The request body is empty. The UTF-8 reply contains the [shared memory link key](https://iggy.apache.org/docs/server/shared-memory-link/#link-key) and the ID of the connection that sent the request, in the form `<key>:<32 hexadecimal digits>`. The reply is empty when the link is off. A server without the command refuses it with `InvalidCommand` and keeps the connection.
+
+### Cluster membership
+
+Commands 700 through 703 need root or the global `manage_servers` permission. Only root can install a catalog or use command 704. The two paged reads end with the [page block](https://iggy.apache.org/docs/binary-protocol/encodings/#page-block) in id order: a page in creation order, with a name filter or with a creation cursor is refused with `InvalidCommand`. GetClusterOperation also refuses a descending page. Each reply reports who observed it in a shared observation block:
+
+```text
+[metadata_view: u32][configuration_epoch: u64][observer: u8][observer_role: u8][served_at_us: u64]
+```
+
+Observer role 0 is unknown, 1 the metadata primary, 2 a backup, 3 a learner. Other values are refused. Only the metadata primary holds fresh peer evidence. A backup or a learner reports every node but itself as unknown. `served_at_us` is the observer's clock, for display only.
+
+GetClusterMembers is code 700. The request is the page block alone. The reply:
+
+```text
+[cluster_id: u128][revision: u64][observation][active_operation: u64]
+[next_len: u8][next][count: u32][member] x count
+member: [node_id: u8][name: Name][ip: Name][tcp: u16][quic: u16][http: u16]
+        [websocket: u16][replica: u16][rack: Name or 0][intent: u8]
+        [committed_role: u8][storage_incarnation: u128][reachability: u8]
+        [ready: u8][answer_age_us: u64]
+```
+
+Node ids are below 32 and can be sparse. Intent 1 is a voter, 2 a learner. Committed role 0 is none, 1 voter, 2 learner. Reachability 0 is unknown, 1 reachable, 2 unreachable. A node reads as reachable only on fresh evidence of the observation's metadata view, and missing or stale evidence reads as unknown.
+
+`answer_age_us` is `u64::MAX` without an answer in the observation's metadata view. A port of 0 is not served. `revision` is the expected revision of the next ManageCluster request, and `active_operation` is 0 without an operation in progress.
+
+Once metadata voter membership changes, code 12 lists the committed voters. A promoted node advertises the IP and client ports of its admission. That IP is the replica-plane address the admission names, and the node's `advertised_address` and `advertised_addresses` settings do not apply to it. It must be reachable by clients, including clients following HTTP redirects.
+
+GetClusterOperation is code 701:
+
+```text
+request: [selector_kind: u8][selector][page block]
+reply:   [operation_id: u64][request_id: u128][kind: u8][state: u8][revision: u64]
+         [node_id: u8][created_at_us: u64][expires_at_us: u64][updated_op: u64]
+         [bound_incarnation: u128][blocker: u8][observation]
+         [next_len: u8][next][count: u32][group] x count
+group:   [namespace: u64][created_revision: u64][view: u32][commit: u64]
+         [age_us: u64][stale: u8]
+```
+
+Selector kind 0 is the operation in progress with an empty selector, 1 an `operation_id: u64`, 2 the `request_id: u128` of the request that started it, which finds the operation from any login. Kind 1 is an admission. State 1 is pending, 2 bound, 3 cancelled, 4 expired. Blocker 0 is none, 1 waiting for the joining node, 2 expired. A pending admission waits only for its node, whichever node answers the read.
+
+The groups are what the observer last heard of each partition group, in ascending namespace order. No grant, verifier or secret is part of the reply. An unknown operation is refused with `ClusterOperationNotFound` (15003).
+
+Protocol 0.12.4 inserts the following blocks immediately after the observation and appends movement to each group. Each presence flag is one byte. A zero flag omits its block. Numbers below give byte widths. Integers use little-endian order.
+
+```text
+[has_placement:1][placement if present][has_metadata:1][metadata if present]
+placement (104 bytes):
+  [phase:1][operation_revision:8][subject_nodes:4][awaiting_voters:4]
+  [groups_remaining:8][moves_in_flight:4][moves_started:8][moves_completed:8]
+  [moves_abandoned:8][last_progress_op:8][has_blocked_group:1][blocked_group:8]
+  [blocked_node:1][choices:1][cancellable:1][stop_kind:1][stop_node:1]
+  [safe:1][incarnation:16][primaries:4][decided_op:8]
+metadata (38 bytes on 0.12.4 through 0.12.6, 43 bytes on 0.12.7 and later):
+  [phase:1][target_epoch:8][source_voters:4][target_voters:4][primary_node:1]
+  [staged_nodes:4][cut_op:8][confirm_op:8]
+  [required_voters:1][missing_voters:4]  # protocol 0.12.7 and later
+movement (61 bytes):
+  [phase:1][operation_id:8][target_epoch:8][target_nodes:4][primary_node:1]
+  [cut_op:8][confirm_op:8][witnesses_needed:1][witnesses_present:4]
+  [missing_nodes:4][released_nodes:4][store_blocker_node:1][store_blocker_kind:1][start_offset:8]
+```
+
+Node masks use bit N for node N. An optional node uses 255 for absence. On protocol 0.12.7 and later, `required_voters` is the minimum live target voter count and `missing_voters` is a 4-byte node bitmask naming the target voters without a fresh probe; both are 0 when the quorum is ready or when a backup answers. A store blocker kind of 0 means none, 1 means unverified root and 2 means unreadable segment at the given offset. Choice bits are 1 for cancel, 2 for wait, 4 for add node and 8 for restore node.
+
+Protocol 0.12.5 inserts the activation block immediately before the group page, after the placement and metadata blocks. Operation kind 18 always includes it. Every other kind omits it. The kind determines presence, so there is no activation presence byte.
+
+```text
+activation (73 bytes plus 42 if a blocker is present):
+  [source_level:4][target_level:4][groups_total:8][groups_crossed:8]
+  [used_entries:8][reserved_entries:8][remaining_entries:8]
+  [used_bytes:8][reserved_bytes:8][remaining_bytes:8][has_blocker:1]
+  [activation_blocker if has_blocker is 1]
+activation_blocker (42 bytes):
+  [reason:1][namespace:8][incarnation:8][configuration_epoch:8][node_id:1][storage_incarnation:16]
+```
+
+Blocker reason 1 means the coordinator is waiting for authenticated readiness from the named disk. Reason 2 means the group is waiting for that disk to report a durable crossing. A zero `has_blocker` ends the block. The group counts cover the frozen inventory. A group counts as crossed once every participant has reported its durable checkpoint. The entry and byte fields describe activation history capacity, with upper bounds for used and reserved bytes.
+
+For activation group records, `namespace` and `created_revision` identify the frozen group and its incarnation. Each record appends `[barrier_op:8][crossed:1]` after movement. The barrier op is zero until recorded. The crossing flag becomes 1 when every participant has reported its durable checkpoint. The ordinary progress fields describe the latest partition report for that incarnation. Without a report, `commit` and `view` are zero, `stale` is 1 and `age_us` is `u64::MAX`.
+
+| Field | Codes |
+| --- | --- |
+| Operation kind | 1 Admission, 8 PartitionMove, 9 Evacuation, 10 Redistribution, 11 Replacement, 12 Maintenance, 16 MetadataMembership, 18 ReleaseActivation, 19 MigrationExport, 20 MigrationImport |
+| Operation state | 1 Pending, 2 Bound, 3 Cancelled, 4 Expired, 8 InProgress, 9 Completed, 10 Abandoned |
+| Blocker | 0 None, 1 AwaitingJoiner, 2 Expired, 8 NoEligibleDestination, 9 FailureBudget, 10 GroupBusy, 11 AwaitingMetadataMembership, 12 AwaitingMoves, 13 StorageUnknown, 14 HistoryFull, 15 PrimaryDuties, 16 UnavailableVoter, 17 RackLoss, 18 UniqueRepairSource, 19 StoreDuty, 20 ConfigurationEpochExhausted |
+| Placement phase | 1 AwaitingMetadataMembership, 2 Moving, 3 Completed, 4 Cancelled, 5 Maintaining |
+| Move phase | 0 None, 1 Planned, 2 Staging, 3 CutCommitted, 4 Confirmed, 5 Completed, 6 Abandoned |
+| Stop kind | 0 None, 1 Removed, 2 Assessed |
+
+ManageCluster is code 702, operation 152:
+
+```text
+[request_id: u128][expected_revision: u64][action_kind: u8][action]
+AdmitNode (1):       [requested_slot: u8][name: Name][ip: Name][tcp: u16][quic: u16]
+                     [http: u16][websocket: u16][replica: u16][rack: Name or 0]
+                     [grant_verifier: 32 bytes][expires_at_us: u64]
+CancelAdmission (2): [operation_id: u64]
+MovePartition (3):   [stream_id: u32][topic_id: u32][partition_id: u32][count: u8][target_node: u8] x count [primary_node: u8]
+EvacuateNode (8):    [node: u8]
+RedistributeNodes (9): [count: u8][node: u8] x count
+ReplaceNode (10):    [node: u8][spare: u8]
+MaintainNode (11):   [node: u8]
+PromoteMetadataVoters (16): [count: u8][node: u8] x count [primary_node: u8]
+RemoveMetadataVoter (17): [node: u8][primary_node: u8]
+ActivateRelease (18): [source_level: u32][target_level: u32]
+BeginMigration (19):  [migration_id:16][generation:8][target_cluster:16][optional verifier:32]
+SealMigration (20):   [operation_id:8][optional deadline_us:8]
+DecideMigration (21): [operation_id:8][decision:1][grant fields if decision is 1][optional proof:64]
+BeginImport (22):     [migration_id:16][generation:8][source_cluster:16][manifest:32][verification_key:32]
+PrepareImport (23):   [operation_id:8][target_root:32]
+OpenImport (24):      [operation_id:8][evidence:32][signature:64]
+ImportCatalog (25):   [operation_id:8][generation:8][kind:1][catalog step]
+reply except kind 25: [operation_id: u64][revision: u64][node_id: u8][existing: u8]
+reply for kind 25:    empty
+```
+
+Trailing bytes and other action kinds are refused with `InvalidCommand`. The metadata primary commits the request as operation 77, `ManageClusterResolved`, which leads the client body with the static roster it knows, and the reply carries operation 77.
+
+For `ActivateRelease`, supply the active source level and its next supported level, currently 1 and 2. Unauthenticated replica links return `ClusterActivationRequiresAuth` (15053). A new request for a supported transition whose source differs from the active level returns `ClusterActivationLevelMismatch` (15054). Retrying the original request with its original expected revision returns the original operation.
+
+Cancellation after dispatch authorization returns `ClusterActivationCancellationClosed` (15055). Activating with tiered or placed data and no store root claim returns `ClusterStoreAuthorityUnknown` (15056).
+
+A joining node's disk binds through operation 78, `BindClusterNode`, which only the seed that verified the node's grant proposes. The internal bind body carries the operation ID (u64) and disk identity (u128). When the seed authenticated a replica TLS client certificate, the bind appends its 32-byte SHA-256 digest.
+
+`request_id` is a nonzero random identity the client keeps across retries, reconnects and new logins. The request identity is checked before the expected revision: the same request returns its operation with `existing = 1` even after the revision moved, the same identity with other parameters is refused with `ClusterRequestMismatch` (15001), and a new request against a stale revision with `ClusterRevisionChanged` (15000).
+
+A requested slot of 255 takes the lowest free slot. The joining node's `ip` field accepts a bare DNS hostname or a literal IPv4 or IPv6 address. Use the separate `replica` field for the port. An invalid host, an unspecified IP or port zero returns `InvalidFormat` (4). Keep the original host spelling on retries because the request fingerprint includes it.
+
+The operator's client mints a 32-byte join secret and sends only its verifier, `blake3::derive_key("apache.iggy join grant v1", cluster_id_le_bytes || secret)`, with the `cluster_id` the members reply carries.
+
+Admission requires `manage_servers` before checking the cluster configuration and again at commit. A missing permission returns `Unauthorized` (41).
+
+| Result | Condition |
+| --- | --- |
+| `FeatureUnavailable` (5) | Clustering is disabled. |
+| `ClusterJoinRequiresAuth` (15006) | Replica links use no authentication. |
+| `ClusterOperationActive` (15002) | Another admission is pending. |
+| `ClusterOperationNotFound` (15003) | The requested operation does not exist. |
+| `ClusterNodeConflict` (15004) | A roster node, pending admission or bound node holds the slot or replica endpoint. |
+| `ClusterHistoryFull` (15005) | The admission history has no room. |
+| `ClusterAdmissionRefused` (15007) | The request cancels a bound admission. |
+| `ClusterInvalidAdmissionExpiry` (15008) | The expiry is at or before the prepare timestamp or more than 7 days after it. |
+| `ClusterOriginRecoveryPending` (15065) | The geo topics of a lost cluster wait for their origin recovery, so the metadata primary refuses evacuations, redistributions, replacements, maintenance windows and metadata voter changes until it ends. A primary that does not run the recovery still admits a maintenance window of its own and, before the first topic is restored, the removal, evacuation or replacement of the node that runs it. See [Recover an origin that lost its disks](https://github.com/apache/iggy/blob/master/core/server/docs/GEO_TOPICS.md#recover-an-origin-that-lost-its-disks). |
+
+The cluster keeps up to 1024 admission operations. An admission that finds no room drops the oldest operation that is not bound and whose grant expired, with the request identities that named it, and is refused with `ClusterHistoryFull` when none can go. A request can be retried with its identity until its operation is dropped, which happens only after the grant expired.
+
+A bound admission keeps the slot and replica endpoint until evacuation or replacement releases that disk. A delegated object namespace can still reserve a slot after removal. Wait for the [removal receipt](https://iggy.apache.org/docs/sdk/cluster-placement/#stop-a-node) and use a fresh admission for a new disk.
+
+#### Migration status and requests
+
+Protocol 0.12.6 adds actions 19 through 25 to ManageCluster. Actions 19 through 24 use the usual request ID, revision and reply. ImportCatalog uses a nonzero request ID, revision zero and the import operation ID and generation. Success returns an empty body.
+
+The numbers in the layouts below are byte widths. Integers are unsigned and little-endian. Decision 1 grants the export and appends `[evidence:32][final_manifest:32][target_root:32]`. Decision 2 aborts the export. A source abort has no proof.
+
+Protocol 0.12.7 adds the optional trailing fields shown above. The frame length determines whether the field is present. The verifier is an Ed25519 public key. The deadline is an absolute Unix time in microseconds. A grant requires a signature under the verifier from capture. The signature covers the ASCII prefix `apache.iggy destination preparation v1` followed by the complete opening statement below. For preparation, use the export operation ID, sealed source manifest, target root, source fence root and preparation evidence. A valid preparation signature cannot open an import.
+
+For a signed destination abort, use decision 2 with the import operation ID and a signature. Sign the preparation statement with the import manifest, import operation ID and three zero digests for the target root, fence root and evidence. The destination keeps that import closed permanently.
+
+GetClusterOperation inserts a migration block before the group page for operation kinds 19 and 20 only. Older protocol versions receive `ReplyNeedsNewerProtocol` (99) for these kinds. Each presence flag is 0 or 1. A zero flag omits the corresponding record.
+
+```text
+[migration_id:16][generation:8][peer_cluster:16][phase:1][catalog_revision:8]
+[groups_total:8][groups_sealed:8][groups_unsealed:8][receipts_total:8][receipts_present:8]
+[manifest:32][target_root:32][evidence:32]
+[has_decision:1][decision record if present][has_blocker:1][blocker record if present]
+decision record: [decision:1][decision_op:8][decision_checksum:16][decision_digest:32]
+blocker record:  [reason:1][namespace:8][incarnation:8][configuration_epoch:8][node_id:1][disk:16]
+```
+
+Export phases are 1 Capturing, 2 Sealing, 3 Sealed, 4 Granted, 5 Aborting and 6 Aborted. Import phases are 16 Closed, 17 Prepared, 18 Opened and 6 Aborted. A blocker names a missing seal receipt (1), a missing unseal receipt (2), unsupported producer state (3) or conflicting retained ranges (4). Reason 4 needs protocol 0.12.7. Use the sealed export's manifest in the grant.
+
+The ImportCatalog kind selects one step. A topic carries a CreateTopic request with a numeric stream ID. Include the committed delete watermark from each source partition's `ReadEnd` reply in partition ID order. Zero means that no offset or only offset 0 was deleted, so take the first offset to copy from the reply's `start_offset`, not from the watermark. The watermark count must equal the partition count. The client sends zero assignments. The primary assigns the partitions. Groups and users are in strictly increasing ID order.
+
+```text
+1 Stream: [stream_id:4][created_at_us:8][name:Name][options_len:4][options]
+2 Topic:  [topic_id:4][created_at_us:8][body_len:4][body]
+  body:   [request_len:4][request][derived_len:4][derived_options]
+          [watermark_count:4] watermark_count x [deleted_up_to_offset:8]
+          [assignment_count:4]
+3 Groups: [stream_id:4][topic_id:4][next_group_id:8][count:4] count x [group_id:4][name:Name]
+4 Users:  [count:4] count x [user_id:4][create_len:4][CreateUser request]
+```
+
+Send AttestMigration (703) to the specific voter whose decision you need. Use a fresh nonzero challenge. Check the operation, challenge, voter and disk on the reply. Verify the keyed BLAKE3 digest with that voter's key over the ASCII domain `iggy/migration/attestation/v1`, one zero byte and every reply byte from `operation_id` through the end of `challenge`, in wire order. Exclude the MAC itself.
+
+```text
+request: [operation_id:8][challenge:32]
+reply:   [operation_id:8][slot:1][disk:16][boot:16][decision_op:8][decision_checksum:16]
+         [configuration_epoch:8][decision_digest:32][challenge:32][mac:32]
+```
+
+ImportPartition (704) transfers one partition at a time. It does not use request number deduplication. A retry must retain the original source offsets and contents.
+
+A `Messages` request carries 1 to 65,536 messages in total. Offsets must be contiguous across batch boundaries. Each offset table has its own count and up to 262,144 entries in strictly increasing ID order. The three ID spaces are independent. The group counter belongs to the topic even when it has no partitions.
+
+```text
+request: [operation_id:8][generation:8][stream_id:4][topic_id:4][partition_id:4][kind:1][step]
+1 Messages: [count:4] native batches containing count messages in total
+  batch: [batch header:256] followed by the declared message frames
+  frame: [message header:48][payload][user_headers]
+2 Offsets:  [consumers table][groups table][external groups table]
+  table:    [count:4] count x [id:4][offset:8]
+3 ReadOffsets, 4 ReadGroupCounter, 5 ReadEnd: empty
+6 Fence:    [start_offset:8][next_offset:8]
+7 ReadLocalRange, 8 ReadProducers: empty
+9 Fence with producer state: [start_offset:8][next_offset:8][producer section]
+
+reply: [kind:1][result]
+1 Appended: [next_offset:8][appended:4]
+2 Installed: [stored:4]
+3 Offsets: [consumers table][groups table][external groups table]
+4 GroupCounter: [next_consumer_group_id:8]
+5 End: [start_offset:8][next_offset:8][deleted_up_to_offset:8]
+8 Producers: empty or [producer section]
+  producer section: [count:4] count x [producer_id:8][epoch:2][last_timestamp:8][batches:1][windows]
+  windows: batches x [first_sequence:4][last_sequence:4][base_offset:8]
+```
+
+Protocol 0.12.7 adds kinds 7 through 9. `ReadLocalRange` returns the addressed replica's range in an `End` reply. Read producer state from the sealed source primary. The section contains up to 60 KiB in ascending producer ID order, with up to five windows per producer. An empty table uses kind 6. Kind 9 installs the table when the fence commits. Compare the destination table with the sealed source before a grant.
+
+Use the native batch layout with the source offsets and timestamps. Each batch must name the requested partition and omit producer and linked state. The receiver verifies the batch checksum, every frame checksum and the contiguous offsets before submitting any messages.
+
+Read the source with `ReadEnd` and copy from `start_offset` through the offset before `next_offset`. The start excludes committed deletions even if a lagging consumer has delayed local trimming. Once the source reaches `Sealed`, read its final ranges again. Resume a message copy at the returned `next_offset`. An exact resend can return zero newly appended messages.
+
+Copy all three offset tables from the sealed source. An `Offsets` request can install only a prefix. Advance by `stored` entries in consumer, consumer group and external group order. A retry must match the installed offsets. Compare the complete tables with `ReadOffsets` before preparing the import.
+
+After `PrepareImport`, send each sealed source range to the destination with `Fence`. An empty range has equal start and end offsets. A fence returns the same `End` reply as `ReadEnd`. Invalid layouts return `InvalidCommand`.
+
+If a session expires while the owner processes a write, the server can refuse the reply after the write commits. Sign in again and compare the stored messages or offsets before retrying. Do the same if the reply is lost. A timeout does not establish how many records committed.
+
+Recompute the decision digest with BLAKE3 in derive-key mode and the context `apache.iggy migration decision v1`. Use the source export operation ID and the UID of the destination. For an abort, set the three 32-byte fields after the decision byte to zero.
+
+```text
+[operation_id:8][migration_id:16][generation:8][target_cluster:16]
+[decision:1][evidence:32][final_manifest:32][target_root:32]
+[decision_op:8][decision_checksum:16]
+```
+
+Before signing, confirm the grant with two distinct voters from the original source configuration. Match the voter slots, disks and configuration epoch. Require a nonzero boot identity and verify each reply with that voter's own key. Both replies must match the request challenge and the committed decision, including its operation, checksum and digest.
+
+The Ed25519 signature for OpenImport covers the ASCII domain `apache.iggy migration opening v1` without a terminator. Append the following fields in order. Encode each integer as unsigned and little-endian.
+
+```text
+[migration_id:16][generation:8][source_cluster:16][target_cluster:16][manifest:32]
+[operation_id:8][target_root:32][fence_root:32][evidence:32]
+```
+
+Use the distinct, nonzero cluster UIDs from GetClusterIdentity (19). The operation ID belongs to the destination import. Here `evidence` is the verified decision digest of the source grant. The OpenImport action still carries only the operation ID, evidence and signature. The destination uses its own committed cluster UID to verify the signature.
+
+Derive `fence_root` from the sealed **source**. Call `ReadEnd` with the export operation ID and generation for every partition in the frozen catalog. Migration status exposes the manifest digest without the individual ranges. The destination computes its own root from fence receipts. Using destination replies as the signing input would let an incomplete copy pass this check.
+
+Use BLAKE3 in derive-key mode with context `apache.iggy import fence ranges v1`. Sort by packed partition namespace. For each partition, feed the namespace, inclusive `start_offset` and exclusive `next_offset` as three little-endian 64-bit integers. The packed namespace is `(stream_id << 32) | (topic_id << 20) | partition_id`. Rust signers can use `iggy_binary_protocol::namespace::partition_namespace` and `MigrationOpening::fence_root`.
+
+Migration needs authenticated replica links and release level 2. A source topic with more than 1,000 partitions returns `ClusterMigrationUnsupportedProfile` before capture. Import at most two users per step over a protected connection. The destination hashes passwords before replication and rejects a retry with a different password.
+
+| Error | When it occurs |
+| --- | --- |
+| `FeatureUnavailable` (5) | Clustering is disabled, or the voter lacks the key or disk identity required for attestation. |
+| `TransientNotCommitted` (57) | An ImportPartition request timed out after submission. Check what committed before retrying. |
+| `TransientNotAccepted` (58) | A fence awaits durable receipts or the partition changed during a retry. Retry the same step. |
+| `LifecycleBusy` (88) | Pending lifecycle work blocks capture. |
+| `ReplyTooLarge` (97) | The complete reply exceeds the frame limit. The server never truncates an offset table. |
+| `InvalidReplicationFactor` (2018) | A source topic does not have three replicas. |
+| `ClusterRequestMismatch` (15001) | A transfer step disagrees with stored data. |
+| `ClusterOperationActive` (15002) | The voter has no applied decision to attest, the migration blocks a change, or a fence arrived before PrepareImport applied. |
+| `ClusterOperationNotFound` (15003) | The operation is unknown or the destination received a different generation. |
+| `ClusterHistoryFull` (15005) | The migration cannot fit in retained history after evicting finished exports. |
+| `ClusterNodeStorageUnknown` (15011) | A participating node lacks a registered disk identity. |
+| `ClusterOperationFinished` (15034) | The generation was already used or the operation no longer accepts this step. |
+| `ClusterMetadataGroupTooSmall` (15042) | The metadata group has too few voters. |
+| `ClusterActivationRequiresAuth` (15053) | Replica authentication is disabled. |
+| `ClusterActivationLevelMismatch` (15054) | The cluster has yet to reach release level 2. |
+| `ClusterMigrated` (15057) | The granted source rejects writes and new cluster changes. |
+| `ClusterImportClosed` (15058) | The destination has yet to open for application traffic. |
+| `ClusterMigrationProducerState` (15059) | The export or seal cannot preserve producer state. |
+| `ClusterMigrationUnsupportedProfile` (15061) | The transfer cannot preserve a stream, topic, user option or offset table. |
+| `ClusterImportNotEmpty` (15062) | The destination has existing state or a previous migration. |
+| `ClusterMigrationReceiptMismatch` (15063) | The manifest or receipt differs from the frozen inventory. |
+| `ClusterImportSignatureInvalid` (15064) | The opening signature does not match the prepared import and grant evidence. |

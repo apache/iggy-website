@@ -1,0 +1,211 @@
+# Iggy Web UI
+
+> The Iggy Web UI dashboard, for monitoring server health and browsing streams, topics, messages and users.
+
+Rendered page: https://iggy.apache.org/docs/web_ui/start/
+
+Source: https://github.com/apache/iggy/blob/master/docs/web_ui/start.mdx
+
+Docs version: the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors
+
+Iggy Web UI provides a comprehensive dashboard for Iggy server. It allows you to monitor the server's health, streams, topics, browse the messages, users and more. The dashboard is built with SvelteKit and TypeScript and is available as [open-source](https://github.com/apache/iggy/tree/server-0.10.0/web) as well as the Docker image on [Docker Hub](https://hub.docker.com/r/apache/iggy-web-ui).
+
+![Topics in a stream in the Iggy Web UI](https://iggy.apache.org/img/docs/web_ui.png)
+
+These instructions target Iggy server 0.10.0. Use a matching source checkout for local builds.
+
+On master (edge builds), the Web UI is a Rust and WebAssembly app built with [Dioxus](https://dioxuslabs.com/) in `core/web_ui`, and the `web/` folder is gone. The notes marked "On master" below cover the edge build. The image contract stays the same: port 3050, `/healthz` and `PUBLIC_IGGY_API_URL`. It adds two optional variables, `PUBLIC_IGGY_METRICS_PATH` and `PUBLIC_IGGY_METRICS_ENABLED`, for the [Metrics page](https://iggy.apache.org/docs/web_ui/start/#metrics-page).
+
+Log in again after upgrading from 0.9. Existing self-issued access and refresh tokens are not valid for the new release.
+
+## How it connects
+
+The Web UI is a purely client-side application: every call to the Iggy HTTP API is issued by your browser, not by the Web UI container or server. Two things follow from this:
+
+- `PUBLIC_IGGY_API_URL` must be a URL that the **browser** can reach (e.g. `http://localhost:3010`), not an internal Docker network hostname like `http://iggy:80`.
+- The Iggy server must allow cross-origin requests from the Web UI origin. CORS is enabled for all origins by default (`[http.cors]` in the server config). If you restricted `allowed_origins`, add the Web UI origin.
+
+In embedded mode neither applies: the UI is served from the same origin as the HTTP API and uses relative URLs.
+
+## Running modes
+
+### Embedded mode
+
+The Web UI is compiled directly into the Iggy server binary via the `iggy-web` cargo feature, which is enabled by default (official binaries and Docker images include it). To serve it at the `/ui` endpoint, flip the `web_ui` flag (disabled by default):
+
+```toml
+[http]
+enabled = true
+web_ui = true   # Enable embedded Web UI at /ui
+```
+
+When building from source, generate the static assets before compiling the server. Run from the repository root:
+
+```bash
+npm --prefix web ci
+npm --prefix web run build:static
+cargo build --bin iggy-server
+```
+
+On master, build the assets with the Dioxus CLI instead. `install-dx.sh` installs the `dx` version that matches `Cargo.lock`:
+
+```bash
+./scripts/ci/install-dx.sh
+rustup target add wasm32-unknown-unknown
+./scripts/build-web-ui.sh
+cargo build --bin iggy-server
+```
+
+The feature alone does not generate these assets. A server binary built without them returns 404 at `/ui`.
+
+If the server is compiled without the `iggy-web` feature and `web_ui = true`, a warning is logged but the server continues to run normally.
+
+On master, the sign-in page of the embedded UI can also offer a sign-in through an OpenID Connect provider. See [Single sign-on](https://iggy.apache.org/docs/server/single-sign-on.md). A server without the `iggy-web` feature does not start with single sign-on enabled.
+
+### Standalone mode
+
+Start an Iggy server with HTTP enabled, as shown in [Getting started](https://iggy.apache.org/docs/introduction/getting-started.md), then run the Web UI as a separate container:
+
+```bash
+docker pull apache/iggy-web-ui:0.5.0
+docker run -e PUBLIC_IGGY_API_URL=http://localhost:3000 -p 3050:3050 apache/iggy-web-ui:0.5.0
+```
+
+`PUBLIC_IGGY_API_URL` is consumed by the browser: if the Iggy server also runs in Docker, use the host-published HTTP port here, not the container's network alias.
+
+### Local development
+
+The Web UI lives in the `web/` folder of the [repository](https://github.com/apache/iggy/tree/server-0.10.0/web). Use a Node.js version supported by the frontend toolchain (`^20.19.0 || ^22.13.0 || >=24`, for example Node.js 22.13 or later in the 22.x series) and `npm` (`pnpm` and `yarn` are not part of the supported workflow):
+
+```bash
+cd web
+npm ci
+npm run dev
+```
+
+Point the UI at your Iggy server's HTTP API via a `.env` file in the `web/` folder, e.g. `PUBLIC_IGGY_API_URL=http://127.0.0.1:3000`.
+
+On master, serve the Dioxus UI with hot reload from `core/web_ui`, then open `http://localhost:8080/ui/`:
+
+```bash
+cd core/web_ui
+IGGY_WEB_UI_API_URL=http://127.0.0.1:3000 dx serve
+```
+
+## Features
+
+The Web UI provides the following pages and functionality:
+
+- **Overview** - server health and key metrics
+- **Metrics** (on master) - search and chart the server's Prometheus metrics, for one node or all voting nodes
+- **Streams** - list, create, and manage streams
+- **Topics** - create and delete topics, and edit their name and message expiry
+- **Partitions** - view partition details per topic
+- **Messages** - browse messages per partition with built-in decoders:
+  - JSON decoder (formatted JSON output)
+  - String decoder (UTF-8 text)
+  - XML decoder
+- **Users** - list and create users, including their initial permissions
+- **Settings** - Web UI preferences
+
+Topic updates use the HTTP set/reset contract. Omitted fields keep their current values. See [Topic options](https://iggy.apache.org/docs/server/topic-options.md) for mutable fields and creation-only policies. Some settings require the CLI or HTTP API.
+
+The Clients, Logs and terminal routes are placeholders hidden from navigation. The Server settings page displays information, but saving settings is disabled. Editing and deleting existing users, changing their permissions and bulk user actions are also placeholders. See the [roadmap](https://github.com/apache/iggy/tree/server-0.10.0/web#roadmap) for what is planned.
+
+### Metrics page
+
+On master, the Metrics page lists every series that your account can read. Search by name or label, for example `wal shard=0`, and chart up to 8 series. The list shows a counter without its `_total` ending, and the search finds it by either name. Counters show as rates per second, histograms as heatmaps and gauges as they read. Series about topics and the server's disk need the `read_servers` or `manage_servers` permission. The server leaves out the topic series when `http.metrics.topic_gauges` is `false`.
+
+The page opens with `data_disk_free_bytes` and with `pump_tick_lateness_seconds` of shard 0, which shows whether that shard keeps up. Each shard has its own series, and one late shard is enough to overload a node, so search for `pump_tick_lateness` to chart the others.
+
+Each refresh asks every voting node, whichever one you pick. **Overall** shows them together. A counter shows the sum and one line per node, and a histogram adds up the nodes. During a rolling upgrade, nodes can use different histogram ranges, which don't add up. The chart then names the nodes that it leaves out. A gauge shows one line per node and no sum, because values such as `streams` or `topics` describe data that every node holds. Pick a node to see it alone. The page doesn't list a learner, which is a node that joined the cluster but doesn't vote yet. Reading other nodes needs the setup in [Scrape one node of a cluster](https://iggy.apache.org/docs/server/monitoring/#scrape-one-node-of-a-cluster).
+
+The page keeps the last 5 minutes of every series in the browser's memory, so a chart that you open already has data. Pick **Last minute** or **Last 30 seconds** to look closer, or drag across a chart to zoom all of them to that range. A double click or **Reset zoom** goes back. Click a name in a legend to hide or show its line.
+
+The history starts when you first open the page. It stays while you visit other pages and ends when you reload or sign out. The page only polls while it's open in a visible browser tab, and the charts show a gap for polls it missed. A cluster with very many topics can keep less than 5 minutes.
+
+The UI that the server embeds follows the server's `[http.metrics]` section. The standalone image can't read it, so set these variables when the section differs from the defaults:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `PUBLIC_IGGY_METRICS_PATH` | `/metrics` | The server's `http.metrics.endpoint`. |
+| `PUBLIC_IGGY_METRICS_ENABLED` | `true` | `false` hides the page. |
+
+## Docker Compose example
+
+Here's the full example of the `docker-compose.yml` file that starts the Iggy server, initializes it with the `my-stream` stream and `my-topic` topic with the help of [Iggy CLI](https://iggy.apache.org/docs/cli/start.md), and starts the Iggy Web UI:
+
+```yaml
+services:
+  iggy:
+    image: apache/iggy:0.10.0
+    container_name: iggy
+    restart: unless-stopped
+    cap_add:
+      - SYS_NICE
+    security_opt:
+      - seccomp:unconfined
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    environment:
+      - IGGY_ROOT_USERNAME=iggy
+      - IGGY_ROOT_PASSWORD=Secret123
+      - IGGY_HTTP_ENABLED=true
+      - IGGY_HTTP_ADDRESS=0.0.0.0:80
+      - IGGY_TCP_ENABLED=true
+      - IGGY_TCP_ADDRESS=0.0.0.0:3000
+      # The init container below reaches this service by its compose name,
+      # so publish that name rather than localhost.
+      - IGGY_NODE_ADVERTISED_ADDRESS=iggy
+      - IGGY_QUIC_ENABLED=false
+      - IGGY_WEBSOCKET_ENABLED=false
+    ports:
+      - "3010:80"
+      - "5100:3000"
+    networks:
+      - iggy
+    volumes:
+      # The published image runs from /app and stores data in the relative
+      # "local_data" directory, so the volume must be mounted at /app/local_data.
+      - iggy:/app/local_data
+
+  init-iggy:
+    image: apache/iggy:0.10.0
+    container_name: init-iggy
+    networks:
+      - iggy
+    depends_on:
+      - iggy
+    entrypoint: [ '/bin/sh', '-c' ]
+    command: |
+      "
+      echo 'Creating my-stream...'
+      iggy --transport tcp --tcp-server-address iggy:3000 --username iggy --password Secret123 stream create my-stream
+      echo 'Created my-stream'
+
+      echo 'Creating my-stream topics...'
+      iggy --tcp-server-address iggy:3000 --username iggy --password Secret123 topic create my-stream my-topic 1 none 7d
+      echo 'Created my-stream topics'
+      "
+
+  iggy-web-ui:
+    image: apache/iggy-web-ui:0.5.0
+    container_name: iggy-web-ui
+    restart: unless-stopped
+    environment:
+      # Consumed by the browser, so it must be the host-published HTTP address
+      # of the Iggy server, not the "iggy" network alias.
+      - PUBLIC_IGGY_API_URL=http://localhost:3010
+    ports:
+      - "3050:3050"
+    networks:
+      - iggy
+
+networks:
+  iggy:
+
+volumes:
+  iggy:
+```

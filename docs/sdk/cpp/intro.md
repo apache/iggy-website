@@ -1,0 +1,194 @@
+# C++ SDK
+
+> The C++ SDK, a CXX bridge over the Rust SDK, and how to build it from source with Bazel.
+
+Rendered page: https://iggy.apache.org/docs/sdk/cpp/intro/
+
+Source: https://github.com/apache/iggy/blob/master/docs/sdk/cpp/intro.mdx
+
+Docs version: the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors
+
+The Iggy C++ SDK provides the typed `IggyBlockingClient` API in `foreign/cpp/include/iggy.hpp`, backed by the Rust SDK through a [CXX](https://cxx.rs) FFI bridge. It supports TCP, QUIC, HTTP and WebSocket via connection strings. The source code is available at [github.com/apache/iggy/tree/master/foreign/cpp](https://github.com/apache/iggy/tree/master/foreign/cpp).
+
+This SDK isn't published to any package registry. Consume it from the monorepo and build it from source with Bazel.
+
+## Building from source
+
+The project builds with the Bazel version pinned in `foreign/cpp/.bazelversion`, and requires Java 21 or newer and a compiler supporting C++20. Its Rust bridge uses the Cargo and Rust toolchain provisioned by `rules_rust`, with a separate target directory in the Bazel output tree.
+
+```bash
+cd foreign/cpp
+
+# Build the library
+bazel build //:iggy-cpp
+
+# C++ and Rust bridge unit tests
+bazel test //:unit
+
+# Integration tests (require a running server)
+bazel test //:e2e
+```
+
+The `//:unit` suite runs both `//:cpp_unit` and `//:rust_unit`. To run only the Rust bridge unit tests, use `bazel test //:rust_unit`.
+
+## Quick start
+
+> Unreleased: This example requires `SendMessages` and `Partitioning`, which are unavailable in `server-0.10.0`. Build the C++ SDK and server from the same `master` checkout containing these APIs.
+
+The example uses the public API from `foreign/cpp/include/iggy.hpp`. Start a [local server](https://iggy.apache.org/docs/introduction/getting-started.md) on `127.0.0.1:8090` with the `iggy`/`iggy` credentials first. The stream name must not already exist.
+
+```cpp
+#include "iggy.hpp"
+
+#include <cstdint>
+#include <iostream>
+#include <string>
+#include <vector>
+
+int main() {
+    auto client = iggy::IggyBlockingClient::Builder()
+                      .WithServerAddress("127.0.0.1:8090")
+                      .Build();
+    client.Connect();
+    client.Login("iggy", "iggy");
+
+    const auto stream = client.CreateStream("my-stream");
+    const auto stream_id = iggy::Identifier::Numeric(stream.Id());
+    const auto topic = client.CreateTopic(
+        stream_id, "my-topic", iggy::TopicCreateOptions().SetPartitionsCount(1));
+    const auto topic_id = iggy::Identifier::Numeric(topic.Id());
+
+    std::vector<iggy::IggyMessageToSend> messages;
+    messages.reserve(10);
+    for (std::uint32_t index = 0; index < 10; ++index) {
+        messages.push_back(iggy::IggyMessageToSend::Create(
+            "message-" + std::to_string(index)));
+    }
+    client.SendMessages(stream_id, topic_id, iggy::Partitioning::PartitionId(0), messages);
+
+    const auto polled = client.PollMessages(
+        iggy::Consumer::Single(iggy::Identifier::Numeric(1)),
+        stream_id, topic_id, 0, iggy::PollingStrategy::Offset(0),
+        iggy::PollOptions().SetCount(10).SetCommit(iggy::CommitPolicy::Manual));
+    for (const auto &message : polled.Messages()) {
+        const std::string text(message.Payload().begin(), message.Payload().end());
+        std::cout << "Offset: " << message.Offset() << ", Payload: " << text << '\n';
+    }
+
+    client.Shutdown();
+    return 0;
+}
+```
+
+Use `PollingStrategy::Offset`, `Timestamp`, `First`, `Last` or `Next` to select where a read starts. `Partitioning::Balanced`, `PartitionId` and `MessagesKey` select the destination for a batch. `Consumer::Single` and `Consumer::Group` select the consumer identity. Request failures throw `IggyException`.
+
+## Connection strings
+
+The C++ SDK supports the same connection string format as the Rust SDK:
+
+```text
+iggy://user:pass@host:port           (TCP, default)
+iggy+quic://user:pass@host:port      (QUIC)
+iggy+http://user:pass@host:port      (HTTP)
+iggy+ws://user:pass@host:port        (WebSocket)
+```
+
+`IggyBlockingClient::FromConnectionString()` accepts these strings. `IggyBlockingClient::Builder().Build()` instead selects TCP at `127.0.0.1:8090` without automatic login. Use `WithServerAddress()` to change that address. Binary clients authenticate from their connection string during `Connect()`. HTTP requires an explicit `Login()` or `LoginWithPersonalAccessToken()` call. See [connection strings](https://iggy.apache.org/docs/sdk/connection-strings.md) for the supported options and credential syntax.
+
+`IggyBlockingClient::Builder::WithClientRack("eu-west-1a")`, or `client_rack=eu-west-1a` in a connection string, names the rack of the client, so it [reads and sends in its rack](https://iggy.apache.org/docs/clustering/client-failover/#read-and-send-in-the-clients-rack). The builder refuses an empty or whitespace-only rack.
+
+`Ping()` contacts the server to check connectivity. `HeartbeatInterval()` reads the configured heartbeat interval locally and returns it as `std::chrono::microseconds` without contacting the server.
+
+## Helper types
+
+`foreign/cpp/include/iggy.hpp` provides typed values for identifiers, consumers, messages, partitioning and polling strategies. Resource options use `StreamCreateOptions`, `TopicCreateOptions` and update patches. Helpers such as `CompressionAlgorithm`, `MaxTopicSize`, `Expiry`, `SnapshotCompression` and `SystemSnapshotType` select values without raw kind strings.
+
+**Breaking change:** `IggyMessagePolled::Payload()` now returns a non-owning zero-copy
+`std::span<const std::uint8_t>` instead of `const std::vector<std::uint8_t>&`. Callers that bind it
+to a `std::vector`, compare with `==`, or call `.at()` must update, and
+`auto p = client.PollMessages(...).Messages()[0].Payload();` now yields a dangling span where
+`auto` previously copied the vector. Use `IggyMessagePolled::PayloadCopy()` when you need an owned
+`std::vector<std::uint8_t>`. The span stays valid while the `IggyMessagePolled` (or any copy or
+moved-from instance of it) remains alive, even after its `PolledMessages` batch is destroyed.
+Because every `IggyMessagePolled` (and consumer `ReceivedMessage`) retains shared ownership of the
+entire poll reply (and over IPC, its iceoryx2 chunk), applications that keep individual messages
+should call `PayloadCopy()` instead of retaining the message handle.
+
+## Migrating direct bridge callers
+
+If you use the generated `iggy::ffi` API directly, rename references to the old opaque
+`ffi::Consumer` handle to `ffi::IggyConsumer`. The new `ffi::Consumer` is a value containing a
+consumer kind and identifier.
+
+The old `ffi::PollOutcome`, `ffi::PolledMessages`, `ffi::IggyMessagePolled`, and
+`ffi::ReceivedMessage` structs are removed. Poll and reader calls return opaque `ffi::PolledBatch`
+handles, `PendingPoll::wait` returns `Box<PolledBatch>` checked with `is_present()`,
+`IggyConsumer::next` returns `ffi::ReceivedMessageHandle` alongside `ffi::ReceivedMessageInfo`
+metadata, and `GeoConsumer::next` returns `ffi::GeoReceivedMessageHandle`, so payload slices can be
+read without copying the batch across the bridge.
+
+Where a poll or consumer-offset call previously took separate kind and ID arguments, pass one `ffi::Consumer` value instead:
+
+```cpp
+iggy::ffi::Consumer consumer{iggy::ffi::ConsumerKind::Consumer, std::move(id)};
+```
+
+Pass `std::move(consumer)` in place of the two old arguments. Use `ffi::ConsumerKind::ConsumerGroup` for a consumer group. This also applies to consumer-position calls. These changes concern the generated bridge API; the typed consumer identity remains `iggy::Consumer`.
+
+## Current status
+
+`IggyBlockingClient` provides resource management, message sending and polling with user headers, readers, consumers, consumer groups and offsets. It also provides stats, client inspection, cluster metadata and identity, snapshots, user administration, permission updates, password changes, topic option discovery through `DescribeOptions()` and raw binary requests through `SendBinaryRequest()`.
+
+It creates, lists and deletes personal access tokens, and `LoginWithPersonalAccessToken()` signs a connected client in with one. `GetUser`, `GetConsumerOffset` and `GetClient` return `std::nullopt` for a user, an offset or a client that does not exist, as `GetStream` does.
+
+## Readers and recovery
+
+`Reader` reads batches from explicit partitions or a group assignment. `StandaloneConsumer` and `GroupConsumer` yield
+individual messages. Call `Close` before destruction; concurrent `Close` calls wait for admitted commits and marks,
+offset rewinds and group leave before returning. Manual commits are the default, and reader waits default to five
+seconds. Under `CommitPolicy::OnRead`, a zero-timeout `Next` checks for a ready item without clearing demand so a read
+it starts can arrive on a later call, while a positive timed-out `Next` stops new reads until the next call and cancels
+parked committing reads on binary transports (very short positive timeouts may expire before the worker starts a read);
+over HTTP there is no server-side cancel frame, so an already-sent request can still advance the stored offset and
+deliver its late batch on a later read.
+
+`IggyException::OperationId()` identifies retained uncertain operations on raw client writes such as
+`StoreConsumerOffset`. When a reader or consumer abandons an uncertain offset write, it throws
+`transient_not_committed` without a dead operation ID so a later commit can proceed. `ResolveOperation` retries a
+retained mutation with its original identity, without returning the original payload. `AbandonOperation` frees local
+state without undoing the result. A lost committing poll reports `fetch_progress_uncertain` and blocks partition
+progress until a definitive late binary reply settles it or abandonment.
+
+`IggyException::Code()` and `Kind()` identify errors returned by the Rust SDK. `StartPollMessages()` returns a
+`PendingPoll` whose `Wait()` reports the result or throws the poll's error. `Cancel()` cancels unsent committing polls
+before dispatch and sends a server-side cancel frame on binary transports while keeping any completed batch,
+independent error or in-flight committing reply available to one `Wait()`. `GetMetadataChanges()` follows the metadata
+log, and `SendBinaryRequestToReplica()` targets a node for supported non-replicated commands.
+
+## Geo topics and their shadow topics
+
+A geo topic exists in each datacenter under the same stream and topic name. The messages written in another datacenter are in a read-only shadow topic of the same name, such as `payments` in the stream `__shadow_dc-b_orders`. `GeoGroupConsumer` reads the topic in this cluster and each of its shadow topics as one consumer:
+
+```cpp
+auto consumer = client.GeoGroupConsumer(
+    "billing", iggy::Identifier::String("orders"), iggy::Identifier::String("payments"),
+    iggy::GeoConsumerOptions().SetSources(iggy::GeoSources::Both));
+while (running) {
+    try {
+        const auto received = consumer.Next(std::chrono::seconds(1));
+        if (!received) {
+            continue;
+        }
+        std::cout << "from " << received->Origin().Name().value_or("this datacenter") << '\n';
+        consumer.Commit(received->Checkpoint());
+    } catch (const iggy::GeoReadException &error) {
+        // The consumer reads on after an error of one topic.
+        std::cerr << "read error: " << error.what() << '\n';
+    }
+}
+consumer.Close();
+```
+
+`SetSources` selects the topic in this cluster, its shadow topics, or both, which is the default. `SetDiscoveryInterval` sets how often the consumer looks for shadow topics that appeared or went away, five seconds by default. A `ConsumerOptions` as the last argument applies to the consumer of each topic.
+
+Each topic is an ordinary group of the same name, with its own offsets and its own partition assignment. The consumer always creates a missing group on a shadow topic, whatever the `ConsumerOptions` say about the one on the topic in this cluster. `Commit` stores the checkpoint in the topic that handed it over. Order holds within one origin and partition only, and shadow messages arrive seconds after local ones. Pass the `Origin()` of a `GeoReadException` to `Seek` to move a stopped partition. It is `nullptr` when the search for shadow topics fails. When it reads the topic in this cluster, `GeoGroupConsumer` refuses a topic that is not a geo topic and a shadow stream. It always refuses an HTTP client. See [Geo topics](https://github.com/apache/iggy/blob/master/core/server/docs/GEO_TOPICS.md#consumers) for how positions move between datacenters.

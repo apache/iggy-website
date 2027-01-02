@@ -1,0 +1,11 @@
+:HL["/_next/static/chunks/1slizfewybvfs.css","style"]
+:HL["/_next/static/chunks/3wfa22sf39vcl.css","style"]
+:HL["/_next/static/chunks/0941li_rzm4qq.css","style"]
+:HL["/_next/static/media/GeistMono_Variable.p.23cu1et_81sfl.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/_next/static/media/Geist_Variable-s.p.268jyhz2b6sa1.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/_next/static/chunks/17mazk-wysm8q.css","style"]
+4:[["children",{"s":"__PAGE__","h":160}]]
+3:[["children",{"s":{"n":"slug","t":"oc","k":"server/tiered-storage","s":["0.10","0.8","0.9"]},"h":64,"c":"$Q4"}]]
+2:[["children",{"s":"docs","h":32,"c":"$Q3"}]]
+1:[["children",{"s":"(current)","h":64,"c":"$Q2"}]]
+0:{"b":"IgpctKWFsPk7O08ZPtseg","t":{"t":{"s":"","h":16,"c":"$Q1"}}}

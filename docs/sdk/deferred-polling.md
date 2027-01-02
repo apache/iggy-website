@@ -1,0 +1,77 @@
+# Deferred Polling
+
+> Wait for messages, read several partitions and choose when to store consumer offsets.
+
+Rendered page: https://iggy.apache.org/docs/sdk/deferred-polling/
+
+Source: https://github.com/apache/iggy/blob/master/docs/sdk/deferred-polling.mdx
+
+Docs version: the upcoming Apache Iggy release, from the master branches of apache/iggy and apache/iggy-connectors
+
+Deferred polling lets the server wait for messages before answering a read. The read returns when enough messages are available or its wait ends. A quiet partition does not need a repeated request loop.
+
+## Choose read limits
+
+`PollOptions` separates read limits from the polling strategy and consumer identity. A strategy selects the starting position, such as a specific offset or the next stored offset.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `count` | 1000 | Maximum messages in one read |
+| `max_wait` | Zero | Zero returns immediately. A positive duration enables waiting |
+| `min_count` | 1 | Messages needed to finish the wait early, from 1 through `count` |
+| `max_bytes` | 1 MiB | Reply budget, including binary metadata and batch framing |
+| `commit` | Manual | When to store the returned position |
+
+These are the shared poll defaults. A read of a partition that the server is still building is held until the partition can serve, for up to 3 seconds, also with a zero `max_wait`. Over HTTP the read can wait longer, see [HTTP reads](https://iggy.apache.org/docs/sdk/deferred-polling/#http-reads). High-level consumers can select a positive wait by default. The SDK derives a request timeout from the wait plus 10 seconds. The wire protocol permits waits up to 600 seconds, but the server caps them at `sharding.deferred_poll_max_wait`, 30 seconds by default.
+
+A reply can contain fewer than `min_count` messages when the wait ends. The first message can exceed `max_bytes` and return alone, so a large message does not prevent progress. Treat the byte budget as a batching limit, not an absolute allocation guarantee.
+
+## Read several partitions
+
+A partition reader groups targets by their current primary and uses FetchMessages. Each fetch applies `count`, `min_count` and `max_bytes` across its targets together. The reader can keep several fetches active. It can return a partition with messages without waiting for a quiet partition first.
+
+A group consumer uses its assigned partitions. Assignment changes and primary changes require a refresh before further reads. Use the SDK reader or consumer to manage this state. A raw fetch caller must also supply the route and ownership information required by the protocol.
+
+## Choose when to commit
+
+| Policy | Behavior |
+| --- | --- |
+| Manual | The application stores checkpoints after successful processing |
+| On read | The server submits the last returned offset as part of the read |
+| Automatic | A reader or consumer tracks progress and stores it by interval or message count |
+
+A one-shot poll rejects an automatic policy because it has no continuing processing state. On-read commits can precede application processing. A failover before offset replication can also deliver the last batch again. Use manual commits or automatic commits after processing when messages must be processed before their offsets advance.
+
+The Rust automatic policy defaults to every 10,000 messages or five seconds, whichever happens first, after processing. It also stores progress on close, shutdown and partition revocation. Processing counts when the application requests the next item, a handler succeeds, or the reader closes. Marked progress supports applications that finish work concurrently. Do not close a reader as if processing succeeded after a failed handler.
+
+With automatic commits, Python and PHP `shutdown()` and C++ `Close()` raise an exception if the final offset store fails or exceeds the drain timeout. Shutdown still tries to leave the group and logs any leave error. A zero drain timeout skips the final flush.
+
+## Cancellation and uncertain results
+
+Cancellation removes a parked request when the server receives it. A committing poll can still have stored an offset.
+
+In the Rust SDK and its bindings, an unknown outcome blocks progress calls on the affected partitions, including `Next` polls, polls that commit offsets and offset writes. Offset inspection and explicit offset reads without auto-commit still work. On TCP, WebSocket and QUIC, a definitive late reply releases the block even after a timeout. The poll cannot be replayed. If the outcome stays unknown, `abandon_operation` releases the block without undoing a store. If the reply arrived first, abandonment returns `OperationNotRetained`.
+
+The Rust reader and its bindings report `FetchProgressUncertain` if a group member loses a partition before recovering an unresolved `OnRead` poll. Check `revoked` in Rust, Python and PHP or `Revoked()` in C++. If true, resume reading without abandoning or seeking, even if the partition has returned. The first potentially missing offset is available as `first_missing` or `FirstMissing()` when known. When the report also contains a lost range, the poll committed that range before the rebalance and no member delivers it automatically.
+
+In the Rust reader and its bindings, when ownership changes between assignment checks, the reader compares the stored offset with the range its lost polls could have committed. If the offset falls within that range, the reader catches up before delivering the new batch. If it is higher, the reader checks for a retention trim before attributing the jump to another member. A skipped range appears in `ReadError::lost` or the binding's `lost` or `Lost()` field before the retained batch. During close, the final checks share one deadline. If a partition cannot be verified, the reader skips its rewind and returns `FetchProgressUncertain`.
+
+## HTTP reads
+
+Use `GET /streams/{stream_id}/topics/{topic_id}/messages/deferred` for a deferred read without offset commits. A read that sets `auto_commit=true` must use `POST` on that path. The server rejects a committing `GET`.
+
+Raw HTTP defaults differ from `PollOptions`: count is 10, wait is one second, and request timeout is 11 seconds. Minimum count is one and the byte budget is 1 MiB.
+
+The query uses `wait_us`, `min_count`, `max_bytes` and `request_timeout_us` alongside the normal consumer, partition, strategy and count fields. A positive wait needs at least one second between the wait and request timeout. Configure a proxy timeout long enough to receive the reply.
+
+The node that receives an HTTP read looks for the primary of the partition. The 3 second hold can end before a node can serve the partition. The node then keeps looking until a primary can serve the read, or until the request deadline passes. The deadline is `request_timeout_us` for a deferred read and 10 seconds for an immediate read. If no primary can serve the read before the deadline, the node refuses the read with a retryable error, and the read stored no offset. A read that reached a primary and got no answer in time fails with HTTP 504. A read without `auto_commit` that a node relays fails with a retryable HTTP 503 when the primary node does not answer the relay. A committing read fails with HTTP 502 when the relay connection breaks after the send. A committing read that fails with 502 or 504 can have stored its offset, see [Cancellation and uncertain results](https://iggy.apache.org/docs/sdk/deferred-polling/#cancellation-and-uncertain-results).
+
+## Client capacity
+
+A Rust client holds at most 64 deferred reads at once, and a reader or consumer at most 32. These limits are fixed. A read over the limit queues in the client, and the time it queues counts against its `max_wait`. The server cannot answer a queued read, so its messages can arrive as late as the end of the wait. Split reads between clients to wait on more partitions. Raising `sharding.deferred_poll_max_pending_per_session` does not raise the client limit.
+
+## Server capacity
+
+The [sharding configuration](https://iggy.apache.org/docs/server/configuration/#sharding) bounds parked requests, per-session requests, disk reads and completion delivery. HTTP requests without a binary session count against their user. Capacity exhaustion can return a retryable error. Keep retries within a bounded application deadline.
+
+A read that waits for a partition that the server is still building does not count against the limits of parked requests, per shard or per session. A FetchMessages read keeps the per-session read slot and the bytes that it reserved before the wait. That wait has limits of its own: 4,096 held reads per shard and 128 per partition. A read over one of them gets a retryable error at once. After the wait ends, the server admits the poll under the limits of parked requests.
